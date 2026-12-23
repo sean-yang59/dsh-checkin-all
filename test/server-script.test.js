@@ -226,3 +226,23 @@ test('删除自定义服务时清掉它的账号凭据', async (t) => {
   assert.equal((await res.json()).ok, true)
   assert.equal((await listAccounts('echoCheckin', env)).length, 0)
 })
+
+test('/plan 合法 id：provider 校验通过并真的触发 reroll', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await seedScript(env)
+  const seen = []
+  const { base } = await startServer(t, env, {
+    scheduler: { reroll: async (id) => { seen.push(id); return { ok: true, plan: { id, minutes: 500 } } } },
+  })
+
+  const res = await fetch(`${base}/plan`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ id: 'echoCheckin' }),
+  })
+  const body = await res.json()
+  assert.equal(body.ok, true)
+  assert.deepEqual(seen, ['echoCheckin'])
+  assert.equal(body.plan.minutes, 500)
+})

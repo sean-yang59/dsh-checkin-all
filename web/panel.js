@@ -713,6 +713,7 @@ function renderDetail() {
     ${isScript ? `<section class="card" id="script-card">
       <div class="card-head"><h2>脚本</h2><span class="hint" id="script-state">读取中…</span></div>
       <p class="hint">命令、参数、工作目录、环境变量只从本机的 custom-services.json 读；每次运行都会把输出写到 <code>~/.dsh/dsh-checkin-all/logs/script/</code>。</p>
+      <p class="hint">账号只提供 ID / 名字：账号级的 env、args 会被忽略（防止通过通用账号接口注入 <code>NODE_OPTIONS</code> 之类的变量）。按账号区分的凭据请写在下面的服务级环境变量里，或让脚本自己读 <code>DSH_CHECKIN_ALL_ACCOUNT_ID</code>。</p>
       <div class="field">
         <label for="sc-command">命令</label>
         <input type="text" id="sc-command" placeholder="node / /usr/local/bin/checkin" disabled>

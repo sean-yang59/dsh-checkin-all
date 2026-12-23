@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { addAccount } from '../lib/checkin-secrets.js'
 import { createScriptProvider } from '../lib/providers/script.js'
 import { mergeAccountResults } from '../lib/providers/base.js'
-import { recordAttempt } from '../lib/store.js'
+import { claimedToday, loadState, recordAttempt } from '../lib/store.js'
 import { beijingDayKey } from '../lib/tz.js'
 
 async function tempEnv() {
@@ -135,4 +135,64 @@ test('多账号里只有部分需要重新登录：汇总成 needs_login，不�
   assert.equal(result.outcome, 'needs_login')
   assert.equal(result.ok, false)
   assert.equal(result.perAccount.length, 2)
+})
+
+test('两个账号都 needs_login：第二次触发仍是 needs_login，不会被报成今天已签', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await addAccount('demoScript', { name: '一号' }, env)
+  await addAccount('demoScript', { name: '二号' }, env)
+  const provider = createScriptProvider(
+    baseDef(['-e', 'console.log("token 已失效，请重新登录")'], { needsLoginMatch: '失效' }),
+    { env, log: () => {} },
+  )
+
+  const first = await provider.run({ trigger: 'auto' })
+  assert.equal(first.outcome, 'needs_login')
+  assert.equal(first.perAccount.length, 2)
+  assert.ok(first.perAccount.every((a) => a.outcome === 'needs_login'))
+
+  // 模拟 runner 记账：needs_login 会写进 accounts，但不是完成态
+  await recordAttempt('demoScript', first, env)
+  assert.equal(claimedToday(await loadState(env), 'demoScript'), false)
+
+  const second = await provider.run({ trigger: 'auto' })
+  assert.equal(second.outcome, 'needs_login', '第二次不能变成今天已签')
+  assert.ok(second.perAccount.every((a) => a.outcome === 'needs_login'), '要沿用账号真实结果')
+  assert.equal(claimedToday(await loadState(env), 'demoScript'), false)
+})
+
+test('手动签不过滤完成态：两个号今天都签过，手动仍会重跑', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const out = join(dir, 'manual.txt')
+  await addAccount('demoScript', { name: '一号' }, env)
+  await addAccount('demoScript', { name: '二号' }, env)
+  await recordAttempt('demoScript', {
+    ok: true,
+    outcome: 'claimed',
+    day: beijingDayKey(),
+    perAccount: [
+      { key: 's:1', label: '一号', ok: true, outcome: 'claimed', points: 1 },
+      { key: 's:2', label: '二号', ok: true, outcome: 'claimed', points: 1 },
+    ],
+  }, env)
+
+  const provider = createScriptProvider(baseDef([
+    '-e',
+    'require("node:fs").appendFileSync(process.argv[1], process.env.DSH_CHECKIN_ALL_ACCOUNT_ID + "\\n");console.log("ok")',
+    out,
+  ]), { env, log: () => {} })
+  const result = await provider.run({ trigger: 'manual' })
+  assert.equal(result.ok, true)
+  assert.equal((await readFile(out, 'utf8')).trim(), '1\n2', '手动签必须强制重跑')
+})
+
+test('混合场景：一个 needs_login + 一个 not_yet 保持可重试（汇总 not_yet，不压成 needs_login）', () => {
+  const result = mergeAccountResults('demoScript', [
+    { ok: true, key: 's:1', label: '一号', result: { ok: false, outcome: 'needs_login', message: '登录过期' } },
+    { ok: true, key: 's:2', label: '二号', result: { ok: false, outcome: 'not_yet', message: '还没到轮次' } },
+  ])
+  assert.equal(result.outcome, 'not_yet')
+  assert.equal(result.ok, false)
 })
