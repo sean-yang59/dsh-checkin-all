@@ -78,6 +78,7 @@ test('Qoder 手动早签不记完成，单独设置的早签时间也不会耗�
   const cfg = { enabled: true, time: '09:00', catchUp: false, providers: { qoder: { time: '00:30' } } }
   const scheduler = createScheduler({
     config: async () => cfg, state: () => loadState(env), providers: () => [{ id: 'qoder' }],
+    env,
     run: (only, opts) => runner.runAll({ ...opts, only }),
   })
   t.after(() => scheduler.stop())
@@ -196,6 +197,7 @@ test('Qoder 多账号换轮有先后，已签的账号不会挡住另一个账�
   const runner = new Runner({ env })
   const scheduler = createScheduler({
     config: () => runner.config(), state: () => loadState(env), providers: () => [{ id: 'qoder' }],
+    env,
     run: (only, opts) => runner.runAll({ ...opts, only }),
   })
   t.after(() => scheduler.stop())

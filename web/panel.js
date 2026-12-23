@@ -59,10 +59,18 @@ function savePrefs(next) {
 }
 let PREFS = loadPrefs()
 
+function xhxPending(p) {
+  if (p?.id !== 'xiaohuanxiong') return false
+  const st = p.state || {}
+  const pending = a => a?.outcome === 'not_yet' && a.day === st.recent?.[0]?.day
+  return pending(st.lastAttempt) || Object.values(st.accounts || {}).some(pending)
+}
+
 /** 「不用关注」的服务：自动折起来，省地方 */
 function isIdle(p) {
   const st = p.state || {}
   if (!p.account || !p.account.loggedIn) return true          // 未登录
+  if (xhxPending(p)) return false                           // 可能还需网页领取
   if (!p.config || !p.config.enabled) return true             // 自动签到关着
   const last = st.lastAttempt
   const outcome = (last && last.outcome) || ''
@@ -136,11 +144,29 @@ function serviceIcon(p, cls = '') {
   return `<span class="sicon${cls ? ` ${cls}` : ''}${badge ? ' sicon-intl' : ''}" style="--brand:${brand}" aria-hidden="true">${img}${fallback}${badge}</span>`
 }
 
-/** 一张卡片（两行紧凑布局） */
-function cardHTML(p, { dragging = false } = {}) {
+/** 这个服务今天的计划时刻 HH:MM（没有就算了） */
+function planClock(p) {
+  const plan = p && p.plan
+  if (!plan || !Number.isInteger(plan.minutes)) return ''
+  const min = Math.max(0, Math.min(23 * 60 + 59, plan.minutes))
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+}
+
+/** 调度一句话：固定每天几点 / 窗口内随机 */
+function scheduleText(p) {
+  const s = p.schedule || {}
+  if (!p.config || !p.config.enabled) return '自动签到已关闭'
+  if (s.mode === 'random' && s.window) return `窗口 ${s.window.start}-${s.window.end} 随机`
+  const clock = planClock(p)
+  return clock ? `每天 ${p.config.time}（今天 ${clock}）` : `每天 ${p.config.time}`
+}
+
+/** 列表里的一行（VS Code 扩展列表式） */
+function rowHTML(p, { dragging = false } = {}) {
   const st = p.state || {}
   const last = st.lastAttempt
   const todayDone = st.claimedToday
+  const pendingPoints = xhxPending(p)
   const on = p.config && p.config.enabled
   const lastOutcome = (last && last.outcome) || ''
   const benign = lastOutcome === 'no_task' || lastOutcome === 'not_yet'
@@ -162,6 +188,9 @@ function cardHTML(p, { dragging = false } = {}) {
   } else if (!loggedIn) {
     checkKind = 'idle'
     checkText = '无法签'
+  } else if (pendingPoints) {
+    checkKind = 'warn'
+    checkText = '待确认'
   } else if (todayDone) {
     checkKind = 'ok'
     checkText = p.id === 'epic' ? '本周已领' : last && last.points > 0 ? `已签 +${last.points}` : '已签'
@@ -179,10 +208,10 @@ function cardHTML(p, { dragging = false } = {}) {
     checkText = '未签'
   }
 
-  // VS Code 扩展列表式描述：一行说清当前状态，详细错误仍留在详情页
   let description
   if (expired) description = '登录已过期，请重新登录后再签到'
   else if (!loggedIn) description = `${loginText}，登录后即可使用自动签到`
+  else if (pendingPoints) description = '到官网确认积分'
   else if (todayDone) {
     description = p.id === 'epic'
       ? '已登录，本周免费游戏已领取'
@@ -193,33 +222,44 @@ function cardHTML(p, { dragging = false } = {}) {
   else if (last && !last.ok) description = '已登录，上次签到失败，请稍后重试'
   else description = p.id === 'epic' ? '已登录，本周免费游戏尚未领取' : '已登录，今日还没有完成签到'
 
-  const streakText = p.id === 'epic' ? '每周免费游戏' : `连续 ${st.streak || 0} 天`
-  const scheduleText = on ? `每天 ${p.config.time} 自动签到` : '自动签到已关闭'
-  return `<div class="icard${p.id === CURRENT ? ' on' : ''}${dragging ? ' dragging' : ''}"
-      data-id="${esc(p.id)}" draggable="true" style="--brand:${esc(p.color)}"
-      role="button" tabindex="0"
-      title="${esc(p.name)}｜${esc(loginText)}｜${esc(checkText)}${st.streak ? `｜连续 ${st.streak} 天` : ''}｜${esc(scheduleText)}">
-    ${serviceIcon(p, 'sicon-xl')}
-    <div class="imeta">
-      <span class="iname">${esc(p.short)}</span>
-      <span class="idesc${expired || (last && !last.ok) ? ' bad-t' : ''}">${esc(description)}</span>
-      <div class="imeta-foot"><span class="imeta-sub">${esc(streakText)}</span><span class="istate ${checkKind}">${esc(checkText)}</span></div>
-    </div>
-  </div>`
+  const meta = p.script
+    ? `本地脚本 · ${scheduleText(p)}`
+    : `${p.id === 'epic' ? '每周免费游戏' : `连续 ${st.streak || 0} 天`} · ${on ? scheduleText(p) : '自动签到已关闭'}`
+  return `<li class="prow-item${dragging ? ' dragging' : ''}" data-id="${esc(p.id)}" draggable="true">
+    <button type="button" class="prow${p.id === CURRENT ? ' on' : ''}" data-id="${esc(p.id)}"
+      style="--brand:${esc(p.color)}"
+      title="${esc(p.name)}｜${esc(loginText)}｜${esc(checkText)}｜${esc(meta)}">
+      ${serviceIcon(p, 'sicon-lg')}
+      <span class="imeta">
+        <span class="iname">${esc(p.short)}</span>
+        <span class="idesc${expired || (last && !last.ok) ? ' bad-t' : ''}">${esc(description)}</span>
+        <span class="imeta-sub">${esc(meta)}</span>
+      </span>
+      <span class="istate ${checkKind}">${esc(checkText)}</span>
+    </button>
+  </li>`
 }
 
 function renderIndex() {
   const box = $('#index')
-  // Epic 不是签到服务：单独一张卡（renderEpicHome），不混在签到卡片里
+  const idleBox = $('#idle-group')
+  const idleToggle = $('#idle-toggle')
+  const empty = $('#empty')
+  // Epic 不是签到服务：单独一张卡（renderEpicHome），不混在签到列表里
   const all = ((STATUS && STATUS.providers) || []).filter(p => p.id !== 'epic')
   renderEpicHome()
+
   if (!all.length) {
-    box.innerHTML = '<div class="index-loading muted">没有可用的签到服务</div>'
+    box.innerHTML = ''
+    if (idleBox) { idleBox.innerHTML = ''; idleBox.classList.add('hidden') }
+    if (idleToggle) idleToggle.classList.add('hidden')
+    if (empty) empty.classList.remove('hidden')
     return
   }
+  if (empty) empty.classList.add('hidden')
 
   const list = orderedProviders(all)
-  // 分两组：需要关注的（展开）/ 不用关注的（可折叠）
+  // 分两组：需要关注的（直接列出）/ 不用关注的（可折叠）
   const active = []
   const idle = []
   for (const p of list) {
@@ -232,45 +272,53 @@ function renderIndex() {
   }
 
   const idleCollapsed = idle.length > 0 && PREFS.collapsed.__idle !== false
-
-  box.innerHTML = `
-    <div class="igroup">${active.map(p => cardHTML(p)).join('')}</div>
-    ${idle.length ? `
-      <button type="button" class="igroup-toggle" id="idle-toggle" aria-expanded="${!idleCollapsed}">
-        <span class="chev">${idleCollapsed ? '▸' : '▾'}</span>
-        ${idleCollapsed ? `已折叠 ${idle.length} 个（不用关注）` : `收起 ${idle.length} 个不用关注的`}
-      </button>
-      <div class="igroup${idleCollapsed ? ' hidden' : ''}" id="idle-group">
-        ${idle.map(p => cardHTML(p)).join('')}
-      </div>
-    ` : ''}
-    <button type="button" class="igroup-add" id="btn-add-service" title="把「添加新签到服务」的提示词发到对话里">＋ 添加签到服务</button>
-  `
-
-  // 点击卡片 → 看详情
-  for (const el of box.querySelectorAll('.icard')) {
-    el.onclick = () => select(el.dataset.id)
-    el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(el.dataset.id) } }
+  box.innerHTML = active.map(p => rowHTML(p)).join('')
+  if (idleBox) {
+    if (idle.length) {
+      idleBox.innerHTML = idle.map(p => rowHTML(p)).join('')
+      idleBox.classList.toggle('hidden', idleCollapsed)
+    } else {
+      idleBox.innerHTML = ''
+      idleBox.classList.add('hidden')
+    }
   }
-  const toggle = $('#idle-toggle')
-  if (toggle) {
-    toggle.onclick = () => {
+  if (idleToggle) {
+    if (idle.length) {
+      idleToggle.classList.remove('hidden')
+      idleToggle.setAttribute('aria-expanded', String(!idleCollapsed))
+      idleToggle.innerHTML = `<span class="chev">${idleCollapsed ? '▸' : '▾'}</span>
+        ${idleCollapsed ? `已折叠 ${idle.length} 个（不用关注）` : `收起 ${idle.length} 个不用关注的`}`
+    } else {
+      idleToggle.classList.add('hidden')
+    }
+  }
+
+  // 点击一行 → 看详情
+  for (const el of box.querySelectorAll('.prow')) {
+    el.onclick = () => select(el.dataset.id)
+  }
+  if (idleBox) {
+    for (const el of idleBox.querySelectorAll('.prow')) {
+      el.onclick = () => select(el.dataset.id)
+    }
+  }
+  if (idleToggle && idle.length) {
+    idleToggle.onclick = () => {
       const nowCollapsed = PREFS.collapsed.__idle === false   // 当前是展开的 → 要收起
       PREFS.collapsed.__idle = nowCollapsed ? true : false
       savePrefs(PREFS)
       renderIndex()
     }
   }
-  const addBtn = $('#btn-add-service')
-  if (addBtn) addBtn.onclick = () => showAddServicePrompt()
   wireDrag(box)
+  if (idleBox) wireDrag(idleBox)
 }
 
-/** 拖动排序：拖到另一张卡上就换位，松手存顺序 */
+/** 拖动排序：拖到另一行上就换位，松手存顺序 */
 function wireDrag(box) {
   let dragId = ''
-  const cards = [...box.querySelectorAll('.icard')]
-  for (const el of cards) {
+  const rows = [...box.querySelectorAll('.prow-item')]
+  for (const el of rows) {
     el.addEventListener('dragstart', (e) => {
       dragId = el.dataset.id
       el.classList.add('dragging')
@@ -278,7 +326,7 @@ function wireDrag(box) {
     })
     el.addEventListener('dragend', () => {
       dragId = ''
-      for (const c of box.querySelectorAll('.icard')) c.classList.remove('dragging', 'drop-target')
+      for (const c of box.querySelectorAll('.prow-item')) c.classList.remove('dragging', 'drop-target')
     })
     el.addEventListener('dragover', (e) => {
       if (!dragId || el.dataset.id === dragId) return
@@ -379,15 +427,18 @@ function makeCollapsible(box) {
 function renderDetail() {
   const p = providerOf(CURRENT)
   const box = $('#detail')
-  // 没选中 → 首页模式：详情整块隐藏，只留卡片
+  const content = box ? box.querySelector('.detailContent') : null
+  // 没选中 → 详情整块隐藏，列表铺满
   if (!p) {
-    box.innerHTML = ''
+    if (content) content.innerHTML = ''
     box.classList.add('hidden')
-    document.body.classList.add('cards-only')
+    const page = $('#page')
+    if (page) page.classList.remove('hasDetails')
     return
   }
   box.classList.remove('hidden')
-  document.body.classList.remove('cards-only')
+  const pageEl = $('#page')
+  if (pageEl) pageEl.classList.add('hasDetails')
   const st = p.state || {}
   const account = p.account || {}
   const minutes = account.loggedIn ? Math.round((account.expiresInSec || 0) / 60) : 0
@@ -418,6 +469,8 @@ function renderDetail() {
   const isQoder = p.id === 'qoder'
   // Epic 免费游戏：不签到、不攒分，主角是「本周免费游戏」列表
   const isEpic = p.id === 'epic'
+  // 本地脚本：详情里多一块「脚本」编辑区，没有登录/凭据概念，也没有本周签到表
+  const isScript = Boolean(p.script)
   const manualHint = {
     lingxi: 'wps_sid 的值',
     dumate: '完整 Cookie 串（含 bce-user-info）',
@@ -429,7 +482,7 @@ function renderDetail() {
     lobsterai: 'accessToken 或 accessToken,refreshToken（逗号分隔），也可以直接粘贴 {"accessToken":"…","refreshToken":"…"}',
   }[p.id]
 
-  box.innerHTML = `
+  content.innerHTML = `
     <section class="card">
       <div class="card-head">
         <h2 class="title-with-toggle">${serviceIcon(p, 'sicon-lg')}${esc(p.name)}${isEpic ? `
@@ -451,14 +504,16 @@ function renderDetail() {
       <div class="row"><span class="label">${isEpic ? '自动检查' : '自动签到'}</span>
         <span class="value ${p.config && p.config.enabled ? '' : 'warn'}">${
           p.config && p.config.enabled
-            ? isEpic
-              ? `每天 ${esc(p.config.time)}`
-              : `每天 ${esc(p.config.time)}${p.timeZoneMode === 'fixed' ? `（${esc(p.timeZone)}）` : ''}${p.config.catchUp ? ' · 可补签' : ''}`
+            ? `${esc(scheduleText(p))}${p.timeZoneMode === 'fixed' ? `（${esc(p.timeZone)}）` : ''}${p.config.catchUp ? ' · 可补签' : ''}`
             : '已关闭'
         }</span></div>
       ${isEpic ? '' : `<div class="row"><span class="label">连续签到</span>
         <span class="value">${st.streak ? `${st.streak} 天` : '—'}</span></div>`}
-      ${isEpic ? '' : `<div class="row"><span class="label">累计${esc(p.unit)}</span>
+      ${p.id === 'xiaohuanxiong' ? `<div class="row"><span class="label">可用积分</span>
+        <span class="value" id="xhx-balance">—</span></div>
+      <div id="xhx-claim" class="row${xhxPending(p) ? '' : ' hidden'}">
+        <span class="label"><a class="link" href="https://xiaohuanxiong.com/work/home" target="_blank" rel="noreferrer">去官网领取 ↗</a></span>
+        <span class="value">同一账号领取后点「立刻签到」核对</span></div>` : isEpic ? '' : `<div class="row"><span class="label">累计${esc(p.unit)}</span>
         <span class="value">${(() => {
           const cached = PANELS.get(p.id)
           const accountTotal = cached && (cached.accountCredits ?? cached.totalClaimedCredits ?? cached.totalPoints)
@@ -466,7 +521,7 @@ function renderDetail() {
           return shown ? `${shown}` : '—'
         })()}</span></div>`}
       ${lastText ? `<div class="row"><span class="label">最近一次</span>
-        <span class="value ${last.ok ? 'ok' : 'bad'}">${esc(lastText)}</span></div>` : ''}
+        <span class="value ${xhxPending(p) ? 'warn' : last.ok ? 'ok' : 'bad'}">${esc(lastText)}</span></div>` : ''}
       ${accountRows(st.accounts)}
     </section>
 
@@ -605,7 +660,11 @@ function renderDetail() {
       <div id="week-note" class="note hidden"></div>
     </section>`}
 
-    ${isEpic ? '' : `<section class="card">
+    ${isEpic ? '' : (() => {
+      const sched = p.schedule || {}
+      const mode = sched.mode === 'random' ? 'random' : 'fixed'
+      const win = sched.window && typeof sched.window === 'object' ? sched.window : { start: '07:00', end: '09:00' }
+      return `<section class="card">
       <div class="card-head"><h2>设置</h2></div>
       <div class="field">
         <label class="switch">
@@ -614,9 +673,29 @@ function renderDetail() {
         </label>
       </div>
       <div class="field">
+        <label for="p-mode">调度方式</label>
+        <select id="p-mode">
+          <option value="fixed" ${mode === 'fixed' ? 'selected' : ''}>每天固定时间</option>
+          <option value="random" ${mode === 'random' ? 'selected' : ''}>窗口内随机一个时刻</option>
+        </select>
+      </div>
+      <div class="field${mode === 'fixed' ? '' : ' hidden'}" id="row-fixed">
         <label for="p-time">签到时间</label>
         <input type="time" id="p-time" step="60" value="${esc(p.config ? p.config.time : '09:00')}">
         <span class="hint">${p.timeZoneMode === 'fixed' ? `按 ${esc(p.timeZone)} 算日期` : '按本机时区'}</span>
+      </div>
+      <div class="field${mode === 'random' ? '' : ' hidden'}" id="row-random">
+        <label for="p-window-start">随机窗口</label>
+        <input type="time" id="p-window-start" step="60" value="${esc(win.start)}">
+        <span class="hint">到</span>
+        <input type="time" id="p-window-end" step="60" value="${esc(win.end)}">
+        <span class="hint">同一天内，不支持跨午夜</span>
+      </div>
+      <div class="field${mode === 'random' ? '' : ' hidden'}" id="row-plan">
+        <label>今日计划</label>
+        <span class="value" id="plan-text">${esc(planClock(p) || '还没抽')}</span>
+        <button type="button" class="btn tiny" id="btn-reroll">重新抽签</button>
+        <span class="hint">当天已经签过就不能重抽</span>
       </div>
       <div class="field">
         <label class="switch">
@@ -628,7 +707,49 @@ function renderDetail() {
         <button class="btn primary" id="btn-save">保存设置</button>
         <span id="save-msg" class="hint"></span>
       </div>
-    </section>`}
+    </section>`
+    })()}
+
+    ${isScript ? `<section class="card" id="script-card">
+      <div class="card-head"><h2>脚本</h2><span class="hint" id="script-state">读取中…</span></div>
+      <p class="hint">命令、参数、工作目录、环境变量只从本机的 custom-services.json 读；每次运行都会把输出写到 <code>~/.dsh/dsh-checkin-all/logs/script/</code>。</p>
+      <p class="hint">账号只提供 ID / 名字：账号级的 env、args 会被忽略（防止通过通用账号接口注入 <code>NODE_OPTIONS</code> 之类的变量）。按账号区分的凭据请写在下面的服务级环境变量里，或让脚本自己读 <code>DSH_CHECKIN_ALL_ACCOUNT_ID</code>。</p>
+      <div class="field">
+        <label for="sc-command">命令</label>
+        <input type="text" id="sc-command" placeholder="node / /usr/local/bin/checkin" disabled>
+      </div>
+      <div class="field">
+        <label for="sc-args">参数</label>
+        <textarea id="sc-args" rows="2" placeholder="每行一个参数" disabled></textarea>
+      </div>
+      <div class="field">
+        <label for="sc-cwd">工作目录</label>
+        <input type="text" id="sc-cwd" placeholder="留空 = 继承 DSH 的目录；要写就写绝对路径" disabled>
+      </div>
+      <div class="field">
+        <label for="sc-timeout">超时（毫秒）</label>
+        <input type="number" id="sc-timeout" min="1000" max="1800000" step="1000" disabled>
+      </div>
+      <div class="field">
+        <label class="switch"><input type="checkbox" id="sc-shell" disabled><span>通过 shell 执行（慎用）</span></label>
+      </div>
+      <div class="field">
+        <label for="sc-env">环境变量</label>
+        <textarea id="sc-env" rows="3" placeholder="KEY=值，每行一个；留空保留已有值" disabled></textarea>
+        <span class="hint" id="sc-env-hint"></span>
+      </div>
+      <div class="field"><label for="sc-success">成功匹配</label><input type="text" id="sc-success" placeholder="正则，可空" disabled></div>
+      <div class="field"><label for="sc-already">今天已签匹配</label><input type="text" id="sc-already" placeholder="正则，可空" disabled></div>
+      <div class="field"><label for="sc-needs">需重新登录匹配</label><input type="text" id="sc-needs" placeholder="正则，可空" disabled></div>
+      <div class="field"><label for="sc-failure">失败匹配</label><input type="text" id="sc-failure" placeholder="正则，可空" disabled></div>
+      <div class="field"><label for="sc-points">积分匹配</label><input type="text" id="sc-points" placeholder="正则，第一个捕获组是积分，可空" disabled></div>
+      <div class="actions">
+        <button class="btn primary" id="btn-script-save">保存脚本</button>
+        <button class="btn" id="btn-script-test">测试运行</button>
+        <span id="script-msg" class="hint"></span>
+      </div>
+      <pre id="script-test-output" class="script-out hidden"></pre>
+    </section>` : ''}
 
     ${isEpic ? `<section class="card">
       <div class="card-head"><h2>最近几周</h2></div>
@@ -639,13 +760,28 @@ function renderDetail() {
     </section>`}`
 
   // 除第一张概览卡外，其余卡片都做成可折叠（默认折叠）
-  makeCollapsible(box)
+  makeCollapsible(content)
 
   $('#btn-checkin').onclick = () => checkin(p.id)
   $('#btn-close-detail').onclick = () => select('')
-  $('#btn-refresh').onclick = () => loadPanel(p.id, { force: true })
+  const refreshBtn = $('#btn-refresh')
+  if (refreshBtn) refreshBtn.onclick = () => loadPanel(p.id, { force: true })
   const saveBtn0 = $('#btn-save')
   if (saveBtn0) saveBtn0.onclick = () => saveProviderConfig(p.id)
+  const modeSel = $('#p-mode')
+  if (modeSel) {
+    modeSel.onchange = () => {
+      const random = modeSel.value === 'random'
+      const fixedRow = $('#row-fixed')
+      const randomRow = $('#row-random')
+      const planRow = $('#row-plan')
+      if (fixedRow) fixedRow.classList.toggle('hidden', random)
+      if (randomRow) randomRow.classList.toggle('hidden', !random)
+      if (planRow) planRow.classList.toggle('hidden', !random)
+    }
+  }
+  const rerollBtn = $('#btn-reroll')
+  if (rerollBtn) rerollBtn.onclick = () => rerollPlan(p.id)
   const epicShow = $('#p-epic-show')
   if (epicShow) epicShow.onchange = () => { if (!epicShow.checked) void setEpicShown(false) }
   const loginBtn = $('#btn-login')
@@ -691,10 +827,19 @@ function renderDetail() {
     loadCredentialStatus(p.id)
   }
 
+  // 本地脚本：详情里的脚本编辑区
+  if (isScript) {
+    const saveScriptBtn = $('#btn-script-save')
+    if (saveScriptBtn) saveScriptBtn.onclick = () => saveScriptDef(p.id)
+    const testBtn = $('#btn-script-test')
+    if (testBtn) testBtn.onclick = () => testScript(p.id)
+    loadScriptDef(p.id)
+  }
+
   renderHistory(st.recent)
   const cached = PANELS.get(p.id)
   if (cached) renderWeek(cached)
-  else loadPanel(p.id)
+  else if (!isScript) loadPanel(p.id)
 }
 
 /** 加载豆包 Cookie 列表 */
@@ -925,7 +1070,7 @@ async function removeQoderPat(id) {
 function accountRows(accounts) {
   const list = accounts && typeof accounts === 'object' ? Object.values(accounts) : []
   if (list.length < 2) return ''
-  const tone = (a) => (a.ok ? 'ok' : ['no_task', 'not_yet'].includes(a.outcome) ? 'warn' : 'bad')
+  const tone = (a) => (['no_task', 'not_yet'].includes(a.outcome) ? 'warn' : a.ok ? 'ok' : 'bad')
   return list.map((a) => `<div class="row"><span class="label">· ${esc(a.label || '账号')}</span>
         <span class="value ${tone(a)}">${esc(a.message || a.outcome || '')}</span></div>`).join('')
 }
@@ -1432,7 +1577,10 @@ function renderWeek(panel) {
   }
   if (!isDaily && panel.consecutiveDays !== undefined) parts.push(`连续 ${panel.consecutiveDays} 天`)
   if (!isDaily) parts.push(`本周已领 ${panel.claimedDays} 天，共 ${panel.totalPoints}`)
-  if (panel.accountCredits) parts.push(`账户累计 ${panel.accountCredits}`)
+  if (CURRENT === 'xiaohuanxiong') {
+    $('#xhx-balance').textContent = panel.accountCredits ?? '—'
+    $('#xhx-claim').classList.toggle('hidden', !panel.claimable && !xhxPending(providerOf(CURRENT)))
+  } else if (panel.accountCredits) parts.push(`账户累计 ${panel.accountCredits}`)
   note.textContent = parts.join(' · ')
   note.classList.remove('hidden')
 }
@@ -1494,10 +1642,8 @@ async function refresh({ withPanels = true } = {}) {
     $('#version').textContent = status.version ? `v${status.version}` : ''
     const p = providerOf(CURRENT)
     $('#subtitle').textContent = p
-      ? `${p.name}${p.config && p.config.enabled ? ` · 每天 ${p.config.time}` : ' · 自动签到已关'}`
+      ? `${p.name}${p.config && p.config.enabled ? ` · ${scheduleText(p)}` : ' · 自动签到已关'}`
       : '每天自动领积分'
-    // 首页只显示卡片时，标题可点回卡片视图
-    document.body.classList.toggle('cards-only', !p)
     renderIndex()
     renderDetail()
     // 首页的 Epic 卡要数据：第一次进来拉一次
@@ -1522,7 +1668,7 @@ async function refresh({ withPanels = true } = {}) {
   }
 }
 
-/** 点卡片看详情；再点同一张（或点标题）回卡片视图 */
+/** 点一行看详情；再点同一行收起 */
 function select(id) {
   const next = (id === CURRENT) ? '' : id
   CURRENT = next || ''
@@ -1530,13 +1676,41 @@ function select(id) {
   renderIndex()
   renderDetail()
   const p = providerOf(CURRENT)
-  document.body.classList.toggle('cards-only', !p)
   if (p) {
-    $('#subtitle').textContent = `${p.name}${p.config && p.config.enabled ? ` · 每天 ${p.config.time}` : ' · 自动签到已关'}`
-    // 进详情时滚到顶部，免得还要手动找
-    try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* 忽略 */ }
+    $('#subtitle').textContent = `${p.name}${p.config && p.config.enabled ? ` · ${scheduleText(p)}` : ' · 自动签到已关'}`
+    // 换服务时详情滚回顶部，免得还停在上一份的长页面中间
+    const scroll = $('#detail .detailScroll')
+    if (scroll) scroll.scrollTop = 0
   } else {
     $('#subtitle').textContent = '每天自动领积分'
+  }
+}
+
+/** 全部签到（顶部按钮） */
+async function checkinAll() {
+  const btn = $('#btn-checkin-all')
+  if (btn) { btn.disabled = true; btn.textContent = '签到中…' }
+  hideBanner()
+  try {
+    const r = await api('/checkin', { method: 'POST', body: {} })
+    if (r.ok) {
+      const list = Array.isArray(r.results) ? r.results : []
+      const okCount = list.filter(x => x && x.ok).length
+      banner(list.length ? `签完了：${okCount}/${list.length} 个服务成功` : '签到完成', 'ok')
+    } else {
+      banner(r.message || '签到失败', 'bad')
+    }
+    if (r.status) {
+      STATUS = r.status
+      renderIndex()
+      renderDetail()
+    } else {
+      await refresh({ withPanels: false })
+    }
+  } catch (error) {
+    banner(`签到请求失败：${error.message}`, 'bad')
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '全部签到' }
   }
 }
 
@@ -1548,11 +1722,15 @@ async function checkin(id) {
   try {
     const r = await api('/checkin', { method: 'POST', body: { id } })
     if (r.ok) {
-      const kind = r.result.outcome === 'claimed' ? 'ok' : r.result.outcome === 'to_claim' ? 'warn' : 'info'
+      const pending = id === 'xiaohuanxiong' && (r.result.outcome === 'not_yet'
+        || r.result.perAccount?.some(a => a.outcome === 'not_yet'))
+      const kind = pending || r.result.outcome === 'to_claim' ? 'warn' : r.result.outcome === 'claimed' ? 'ok' : 'info'
       banner(r.result.message || '签到完成', kind)
       if (r.result.panel) {
         PANELS.set(id, r.result.panel)
         if (id === CURRENT) renderWeek(r.result.panel)
+      } else if (id === 'xiaohuanxiong') {
+        PANELS.delete(id)
       } else if (id === 'epic') {
         void loadPanel(id, { force: true })
       }
@@ -1566,7 +1744,8 @@ async function checkin(id) {
       STATUS = r.status
       renderIndex()
       const st = providerOf(id)
-      if (st) renderHistory(st.state.recent)
+      if (id === 'xiaohuanxiong' && id === CURRENT && st) renderDetail()
+      else if (st) renderHistory(st.state.recent)
     } else {
       await refresh({ withPanels: false })
     }
@@ -1582,6 +1761,10 @@ async function saveProviderConfig(id) {
   const msg = $('#save-msg')
   if (btn) btn.disabled = true
   if (msg) msg.textContent = ''
+  const mode = $('#p-mode') && $('#p-mode').value === 'random' ? 'random' : 'fixed'
+  const time = ($('#p-time') && $('#p-time').value) || '09:00'
+  const start = ($('#p-window-start') && $('#p-window-start').value) || '07:00'
+  const end = ($('#p-window-end') && $('#p-window-end').value) || '09:00'
   try {
     const r = await api('/config', {
       method: 'POST',
@@ -1589,8 +1772,9 @@ async function saveProviderConfig(id) {
         providers: {
           [id]: {
             enabled: $('#p-enabled').checked,
-            time: $('#p-time').value || '09:00',
             catchUp: $('#p-catchup').checked,
+            // 调度按服务保存：mode/time/window 一起提交，窗口变了当天会重新抽
+            schedule: { mode, time, window: { start, end } },
           },
         },
       },
@@ -1605,6 +1789,155 @@ async function saveProviderConfig(id) {
     if (msg) msg.textContent = `保存失败：${error.message}`
   } finally {
     if (btn) btn.disabled = false
+  }
+}
+
+/** 重新抽今天的签（已经签过会被拒绝） */
+async function rerollPlan(id) {
+  const btn = $('#btn-reroll')
+  const msg = $('#save-msg')
+  if (btn) btn.disabled = true
+  try {
+    const r = await api('/plan', { method: 'POST', body: { id } })
+    if (r.ok) {
+      const clock = r.plan && Number.isInteger(r.plan.minutes)
+        ? `${String(Math.floor(r.plan.minutes / 60)).padStart(2, '0')}:${String(r.plan.minutes % 60).padStart(2, '0')}`
+        : ''
+      if (msg) msg.textContent = clock ? `今天重新抽到 ${clock}` : '已重新抽签'
+      await refresh({ withPanels: false })
+    } else if (msg) {
+      msg.textContent = r.reason === 'already_done' ? '今天已经签过了，明天会重新抽' : (r.message || '重抽失败')
+    }
+  } catch (error) {
+    if (msg) msg.textContent = `重抽失败：${error.message}`
+  } finally {
+    if (btn) btn.disabled = false
+  }
+}
+
+/* ── 本地脚本：读取 / 保存 / 测试运行 ── */
+
+let SCRIPT_DEF = null
+
+function fillField(selector, value) {
+  const el = $(selector)
+  if (!el) return
+  el.value = value === undefined || value === null ? '' : String(value)
+  el.disabled = false
+}
+
+async function loadScriptDef(id) {
+  const state = $('#script-state')
+  try {
+    const r = await api('/custom')
+    const def = (r.services || []).find(s => s.id === id && s.kind === 'script')
+    if (!def) { if (state) state.textContent = '读不到脚本定义'; return }
+    SCRIPT_DEF = def
+    const s = def.script || {}
+    const j = def.judge || {}
+    fillField('#sc-command', s.command)
+    fillField('#sc-args', (Array.isArray(s.args) ? s.args : []).join('\n'))
+    fillField('#sc-cwd', s.cwd || '')
+    fillField('#sc-timeout', s.timeoutMs || 120000)
+    const shell = $('#sc-shell')
+    if (shell) { shell.checked = s.shell === true; shell.disabled = false }
+    fillField('#sc-env', '')
+    const envHint = $('#sc-env-hint')
+    if (envHint) {
+      const count = Array.isArray(s.env) ? s.env.length : 0
+      envHint.textContent = count ? `已有 ${count} 个变量（留空保留）` : '还没有环境变量'
+    }
+    fillField('#sc-success', j.successMatch || '')
+    fillField('#sc-already', j.alreadyMatch || '')
+    fillField('#sc-needs', j.needsLoginMatch || '')
+    fillField('#sc-failure', j.failureMatch || '')
+    fillField('#sc-points', j.pointsMatch || '')
+    if (state) state.textContent = def.notes || ''
+  } catch (error) {
+    if (state) state.textContent = error.message
+  }
+}
+
+async function saveScriptDef(id) {
+  const msg = $('#script-msg')
+  const def = SCRIPT_DEF
+  if (!def) { if (msg) msg.textContent = '还没读到脚本定义'; return }
+  const args = String($('#sc-args').value || '').split('\n').map(x => x.trim()).filter(Boolean)
+  const env = {}
+  for (const line of String($('#sc-env').value || '').split('\n')) {
+    const idx = line.indexOf('=')
+    if (idx <= 0) continue
+    env[line.slice(0, idx).trim()] = line.slice(idx + 1)
+  }
+  const service = {
+    id,
+    kind: 'script',
+    name: def.name,
+    short: def.short,
+    color: def.color,
+    unit: def.unit,
+    ...(def.notes ? { notes: def.notes } : {}),
+    script: {
+      command: $('#sc-command').value.trim(),
+      args,
+      cwd: $('#sc-cwd').value.trim(),
+      shell: Boolean($('#sc-shell').checked),
+      timeoutMs: Number($('#sc-timeout').value) || 120000,
+      // 留空 = 保留已有变量（服务端按 key 合并）
+      env,
+    },
+    judge: {
+      exitCode: Number.isInteger(def.judge && def.judge.exitCode) ? def.judge.exitCode : 0,
+      successMatch: $('#sc-success').value.trim(),
+      alreadyMatch: $('#sc-already').value.trim(),
+      needsLoginMatch: $('#sc-needs').value.trim(),
+      failureMatch: $('#sc-failure').value.trim(),
+      pointsMatch: $('#sc-points').value.trim(),
+    },
+  }
+  if (msg) msg.textContent = '保存中…'
+  try {
+    const r = await api('/custom', { method: 'POST', body: { service } })
+    if (r.ok) {
+      if (msg) { msg.textContent = '已保存'; setTimeout(() => { if (msg) msg.textContent = '' }, 2500) }
+      await refresh({ withPanels: false })
+      loadScriptDef(id)
+    } else if (msg) {
+      msg.textContent = r.message || '保存失败'
+    }
+  } catch (error) {
+    if (msg) msg.textContent = `保存失败：${error.message}`
+  }
+}
+
+async function testScript(id) {
+  const msg = $('#script-msg')
+  const out = $('#script-test-output')
+  if (msg) msg.textContent = '运行中…'
+  try {
+    const r = await api('/script/test', { method: 'POST', body: { id } })
+    if (!r.result) {
+      if (msg) msg.textContent = r.message || '运行失败'
+      return
+    }
+    const res = r.result
+    if (msg) msg.textContent = r.ok ? '运行完成' : '运行结束（未判定成功）'
+    if (!out) return
+    out.classList.remove('hidden')
+    out.textContent = [
+      `结果：${res.outcome}${res.points ? ` +${res.points}` : ''}`,
+      `消息：${res.message || ''}`,
+      `退出码：${res.exitCode === null || res.exitCode === undefined ? '—' : res.exitCode}${res.timedOut ? '（超时）' : ''}  耗时：${res.durationMs || 0}ms`,
+      res.logFile ? `日志：${res.logFile}` : '',
+      '',
+      '## stdout',
+      res.stdout || '',
+      '',
+      '## stderr',
+      res.stderr || '',
+    ].join('\n')
+  } catch (error) {
+    if (msg) msg.textContent = `运行失败：${error.message}`
   }
 }
 
@@ -1851,7 +2184,8 @@ async function showAddServicePrompt() {
   box.classList.remove('hidden')
   switchTab('ai')
   try {
-    const r = await api('/custom', { method: 'POST', body: { prompt: true } })
+    const kind = $('#addsvc-kind') && $('#addsvc-kind').value === 'script' ? 'script' : 'http'
+    const r = await api('/custom', { method: 'POST', body: { prompt: true, kind } })
     if (r.ok && $('#addsvc-prompt')) $('#addsvc-prompt').value = r.prompt || ''
   } catch (e) {
     if ($('#prompt-msg')) $('#prompt-msg').textContent = `取提示词失败：${e.message}`
@@ -1950,5 +2284,19 @@ if ($('#btn-copy-prompt')) {
 }
 if ($('#btn-import-svc')) $('#btn-import-svc').onclick = () => importCustomService()
 
-/* 点标题回卡片视图 */
-if ($('#back-home')) $('#back-home').onclick = () => select('')
+/* 顶部：全部签到 / 添加服务 */
+if ($('#btn-checkin-all')) $('#btn-checkin-all').onclick = () => checkinAll()
+if ($('#btn-add-service')) $('#btn-add-service').onclick = () => showAddServicePrompt()
+
+/* 提示词按「网页接口 / 本地脚本」切换 */
+if ($('#addsvc-kind')) {
+  $('#addsvc-kind').onchange = async () => {
+    const kind = $('#addsvc-kind').value === 'script' ? 'script' : 'http'
+    try {
+      const r = await api('/custom', { method: 'POST', body: { prompt: true, kind } })
+      if (r.ok && $('#addsvc-prompt')) $('#addsvc-prompt').value = r.prompt || ''
+    } catch (e) {
+      if ($('#prompt-msg')) $('#prompt-msg').textContent = `取提示词失败：${e.message}`
+    }
+  }
+}
