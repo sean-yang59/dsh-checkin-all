@@ -47,6 +47,15 @@ function printPanel(panel, unit) {
   if (panel.accountCredits) console.log(`  账户累计 ${panel.accountCredits} ${unit}`)
 }
 
+/** 调度一句话：random 模式下 time 不是实际时刻，要显示窗口 */
+function scheduleText(own) {
+  if (!own || !own.enabled) return '已关闭'
+  if (own.schedule && own.schedule.mode === 'random') {
+    return `窗口 ${own.schedule.window.start}-${own.schedule.window.end} 随机`
+  }
+  return `每天 ${own.time}`
+}
+
 /** 按名字找服务 */
 function findProvider(text) {
   const metas = runner.meta()
@@ -70,7 +79,7 @@ async function main() {
       console.log(account.loggedIn
         ? `登录：已登录（${account.detail || ''}）`
         : `登录：${account.label || '未登录'}${account.detail ? `（${account.detail}）` : ''}`)
-      console.log(`自动签到：${own.enabled ? `每天 ${own.time}` : '已关闭'}${meta.timeZoneMode === 'fixed' ? `（按 ${meta.timeZone} 算日期）` : ''}`)
+      console.log(`自动签到：${scheduleText(own)}${meta.timeZoneMode === 'fixed' ? `（按 ${meta.timeZone} 算日期）` : ''}`)
       console.log(`连续 ${ps.streak || 0} 天`)
       if (ps.lastAttempt) console.log(`最近一次：${ps.lastAttempt.message}`)
       if (account.loggedIn) {

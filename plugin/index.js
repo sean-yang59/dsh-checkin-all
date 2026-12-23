@@ -2,7 +2,7 @@
 //
 // 做三件事：
 //   1. 每天到点自动给各服务签到领积分，顺带检查 Epic 每周免费游戏（lib/scheduler.js），签完记一笔（lib/store.js）
-//   2. 把状态面板挂到 DSH 的 webServer（/api-dsh-checkin-all/*）+ 对话页右侧栏 + 设置页
+//   2. 把状态面板挂到 DSH 的 webServer（/api-dsh-checkin-all/*）+ 左侧栏入口与 main 整页 + 设置页
 //   3. 注册 AI 工具：对话里说「帮我签到」「以后每天 8 点签」就能用
 //
 // 用的是 MiniMax Code 自己已经存好的登录凭据（~/.minimax/auth/...），不碰账号密码。
@@ -100,7 +100,10 @@ export function apply(ctx, config = {}) {
       })
       .then((c) => {
         const names = runner.meta().map(m => m.short).join(' / ')
-        log(`dsh-checkin-all: ${names} 自动签到${c.enabled ? `每天 ${c.time}` : '已关闭'}`)
+        const when = c.scheduleMode === 'random'
+          ? `窗口 ${c.window.start}-${c.window.end} 内随机`
+          : `每天 ${c.time}`
+        log(`dsh-checkin-all: ${names} 自动签到${c.enabled ? when : '已关闭'}`)
       })
       .catch(error => log(`dsh-checkin-all: 启动失败 ${error.message}`, 'warn'))
     return () => scheduler.stop()
@@ -167,6 +170,14 @@ export function apply(ctx, config = {}) {
     if (!commands || typeof commands.register !== 'function') return
 
     const usage = '/checkin [状态|签到 [服务]|时间 HH:MM|开启|关闭|登录]'
+    /** 调度一句话：固定每天几点 / 窗口内随机（random 模式下 time 不是实际时刻） */
+    const scheduleText = (own) => {
+      if (!own || !own.enabled) return '已关闭'
+      if (own.schedule && own.schedule.mode === 'random') {
+        return `窗口 ${own.schedule.window.start}-${own.schedule.window.end} 随机`
+      }
+      return `每天 ${own.time}`
+    }
     const handler = async ({ rawInput }) => {
       const arg = String(rawInput || '').trim()
       const metas = runner.meta()
@@ -183,7 +194,7 @@ export function apply(ctx, config = {}) {
             const own = providerConfig(cfg2, meta.id)
             const account = await runner.account(meta.id).catch(e => ({ loggedIn: false, detail: e.message }))
             const ps = (st.providers && st.providers[meta.id]) || {}
-            lines.push(`${meta.name}${own.enabled ? ` · 每天 ${own.time}` : ' · 已关闭'}`)
+            lines.push(`${meta.name} · ${scheduleText(own)}`)
             lines.push(`  登录：${account.loggedIn ? account.label : '未登录'}${account.detail ? `（${account.detail}）` : ''}`)
             lines.push(`  连续 ${ps.streak || 0} 天，累计 ${ps.totalPoints || 0} ${meta.unit}`)
             if (ps.lastAttempt) lines.push(`  最近：${ps.lastAttempt.message}`)

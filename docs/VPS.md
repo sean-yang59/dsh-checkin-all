@@ -137,7 +137,7 @@ VPS 通常是 UTC。四个服务的「今天」不一样：
 
 正好用来做上面的取舍：
 
-1. 打开 DSH 网页版 → 右侧栏「自动签到」
+1. 打开 DSH 网页版 → 左侧栏「自动签到」
 2. 点 MiniMax 那张卡
 3. 关掉「每天自动签到」→ 保存
 
@@ -168,7 +168,7 @@ dsh-checkin-all checkin --dry   # 只看不签
 装完对照一下：
 
 - [ ] `dsh-checkin-all status` 三个服务都显示「已登录」
-- [ ] DSH 网页版右侧栏有三张卡
+- [ ] DSH 网页版左侧栏有「自动签到」入口，面板里有各服务的卡
 - [ ] 点「立刻签到」返回 `already_claimed` 或 `claimed`
 - [ ] `env.sh` 已接进 systemd（`systemctl show <服务> -p EnvironmentFiles`）
 - [ ] 本机 crontab 有定时同步（可选但建议）

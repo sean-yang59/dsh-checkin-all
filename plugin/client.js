@@ -279,14 +279,18 @@ window.__ModuleLoader__.load({
       try {
         const slots = ctx.slots || (ctx.get && ctx.get('slots'))
         if (!slots || typeof slots.register !== 'function') throw new Error('no slots')
-        effect(() => slots.register({
+        // 图标是组件，走 register 的第二个参数（不是 props.icon），并且要 inject 到槽里才生效
+        const registerEntry = () => slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,
           // 紧跟「插件」那一组
           order: 1,
           label: () => L('自动签到', 'Auto check-in'),
-          icon: PanelIcon,
-        }), 'dsh-checkin-all: sidebar panellist')
+        }, PanelIcon)
+        effect(
+          () => (slots.inject ? slots.inject('sidebar.panellist', registerEntry) : registerEntry()),
+          'dsh-checkin-all: sidebar panellist',
+        )
         effect(() => (slots.inject
           ? slots.inject('main', () => slots.register({ name: 'main', key: PANEL_ID }, CheckinPage))
           : slots.register({ name: 'main', key: PANEL_ID }, CheckinPage)), 'dsh-checkin-all: main page')

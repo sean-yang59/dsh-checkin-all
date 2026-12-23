@@ -53,10 +53,16 @@ function loginHint(id) {
 
 /** 一个服务的一行状态（给模型看） */
 function providerLine(meta, account, state, cfg) {
+  let when = '自动签到已关闭'
+  if (cfg && cfg.enabled) {
+    when = cfg.schedule && cfg.schedule.mode === 'random'
+      ? `窗口 ${cfg.schedule.window.start}-${cfg.schedule.window.end} 随机`
+      : `每天 ${cfg.time}`
+  }
   const bits = [
     `${meta.name}（${meta.id}）`,
     account && account.loggedIn ? '已登录' : account?.label || '未登录',
-    cfg && cfg.enabled ? `每天 ${cfg.time}` : '自动签到已关闭',
+    when,
     `连续 ${state.streak || 0} 天`,
   ]
   if (state.lastAttempt) bits.push(`最近：${state.lastAttempt.message}`)
@@ -194,6 +200,13 @@ export async function buildToolDefinitions({ runner, scheduler, config, state, p
           const own = { ...(current.providers && current.providers[target]) }
           for (const key of ['enabled', 'catchUp', 'time']) {
             if (patch[key] !== undefined) own[key] = patch[key]
+          }
+          // providerConfig 先读 own.schedule.time：只改 own.time 会被旧 schedule 盖住
+          if (patch.time !== undefined) {
+            own.schedule = {
+              ...(own.schedule && typeof own.schedule === 'object' ? own.schedule : {}),
+              time: patch.time,
+            }
           }
           next = await runner.saveConfig({ providers: { ...(current.providers || {}), [target]: own } })
         } else {

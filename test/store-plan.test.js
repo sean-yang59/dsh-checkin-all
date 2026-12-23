@@ -2,12 +2,12 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  DEFAULT_CONFIG, deletePlan, ensurePlan, loadState, normalizeWindow, planFor, providerConfig,
+  DEFAULT_CONFIG, configPath, deletePlan, ensurePlan, loadConfig, loadState, normalizeWindow, planFor, providerConfig,
   recordAttempt, rerollPlan, saveConfig, statePath,
 } from '../lib/store.js'
 import { beijingDayKey, parseHHMM } from '../lib/tz.js'
@@ -154,4 +154,33 @@ test('saveConfig 校验调度设置；providers[id].schedule=null 回退全局',
   assert.equal(cfg.providers.demo.schedule.mode, 'random')
   cfg = await saveConfig({ providers: { demo: { schedule: null } } }, env)
   assert.equal(cfg.providers.demo.schedule, undefined)
+})
+
+test('老配置（没有 scheduleMode/window）：按固定时间 + 默认窗口工作，保存后补齐字段', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, 'plugin'), { recursive: true })
+  await writeFile(configPath(env), JSON.stringify({
+    enabled: true,
+    time: '08:30',
+    catchUp: true,
+    providers: { demo: { time: '08:10' } },
+  }), 'utf8')
+
+  const cfg = await loadConfig(env)
+  assert.equal(cfg.scheduleMode, 'fixed')
+  assert.deepEqual(cfg.window, DEFAULT_CONFIG.window)
+  const own = providerConfig(cfg, 'demo')
+  assert.equal(own.schedule.mode, 'fixed')
+  assert.equal(own.schedule.time, '08:10')
+  assert.deepEqual(own.schedule.window, DEFAULT_CONFIG.window)
+
+  const plan = planFor(own.schedule, null, new Date('2026-12-15T07:00:00+08:00'))
+  assert.equal(plan.minutes, 8 * 60 + 10)
+
+  // 旧文件里没有的顶层字段，保存时补上默认值，但不冲掉原来的 time
+  const next = await saveConfig({ enabled: true }, env)
+  assert.equal(next.time, '08:30')
+  assert.equal(next.providers.demo.time, '08:10')
+  assert.equal(next.scheduleMode, 'fixed')
 })

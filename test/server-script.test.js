@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { createHandler } from '../lib/server.js'
 import { Runner } from '../lib/runner.js'
 import { ensurePlan, loadState, providerConfig } from '../lib/store.js'
+import { addAccount, listAccounts } from '../lib/checkin-secrets.js'
 import { upsertCustomService } from '../lib/custom-services.js'
 
 const PKG_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -175,4 +176,53 @@ test('/status 暴露每个服务的 schedule 与今日 plan', async (t) => {
   assert.equal(p.timeoutMs, 20_000)
   assert.equal(p.schedule.mode, 'fixed')
   assert.ok('plan' in p)
+})
+
+test('/plan 拒绝不存在的服务 id', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await seedScript(env)
+  const { base } = await startServer(t, env)
+
+  const res = await fetch(`${base}/plan`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ id: 'no-such-service' }),
+  })
+  const body = await res.json()
+  assert.equal(body.ok, false)
+  assert.equal(body.code, 'UNKNOWN_PROVIDER')
+})
+
+test('/checkin 不回完整 stdout/stderr（只留在本机日志）', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await seedScript(env)
+  const { base } = await startServer(t, env)
+
+  const res = await fetch(`${base}/checkin`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ id: 'echoCheckin' }),
+  })
+  const body = await res.json()
+  assert.equal(body.ok, true)
+  assert.equal(body.result.outcome, 'claimed')
+  assert.equal(body.result.stdout, undefined)
+  assert.equal(body.result.stderr, undefined)
+  // 日志路径仍保留，方便用户自己去看
+  assert.ok(body.result.logFile)
+})
+
+test('删除自定义服务时清掉它的账号凭据', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await seedScript(env)
+  await addAccount('echoCheckin', { name: '旧账号' }, env)
+  assert.equal((await listAccounts('echoCheckin', env)).length, 1)
+  const { base } = await startServer(t, env)
+
+  const res = await fetch(`${base}/custom?id=echoCheckin`, { method: 'DELETE', headers: JSON_HEADERS })
+  assert.equal((await res.json()).ok, true)
+  assert.equal((await listAccounts('echoCheckin', env)).length, 0)
 })

@@ -81,6 +81,18 @@ test('非法正则不影响判定（忽略该条规则）', () => {
   assert.equal(r.outcome, OUTCOME.CLAIMED)
 })
 
+test('退出码是 null（进程没正常退出）判 failed，不能当成 0', () => {
+  const r = judgeScript({ successMatch: '签到成功' }, { code: null, stdout: '签到成功', stderr: '', timedOut: false, spawnError: null })
+  assert.equal(r.ok, false)
+  assert.equal(r.outcome, OUTCOME.FAILED)
+})
+
+test('被信号杀掉（signal 非空）判 failed', () => {
+  const r = judgeScript({ successMatch: '签到成功' }, { code: null, signal: 'SIGKILL', stdout: '签到成功', stderr: '', timedOut: false, spawnError: null })
+  assert.equal(r.outcome, OUTCOME.FAILED)
+  assert.match(r.message, /SIGKILL/)
+})
+
 test('stderr 也参与匹配（脚本常把错误写 stderr）', () => {
   const r = judgeScript({ failureMatch: 'ECONNREFUSED' }, { code: 0, stdout: '', stderr: 'Error: ECONNREFUSED', timedOut: false, spawnError: null })
   assert.equal(r.outcome, OUTCOME.FAILED)

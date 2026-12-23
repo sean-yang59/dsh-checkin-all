@@ -163,3 +163,98 @@ test('store 层的 rerollPlan 与 scheduler 看到的是同一份计划', async 
   assert.equal(again.ok, true)
   assert.deepEqual(await scheduler.planOf('demo'), again.plan)
 })
+
+test('改了窗口（scheduleHash 变化）当天会重抽，并落在新窗口里', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const before = {
+    enabled: true, time: '09:00', scheduleMode: 'random', catchUp: true,
+    window: { start: '07:00', end: '08:00' }, providers: {},
+  }
+  const seeded = await seedPlan(env, before, 7 * 60 + 30, '2026-12-15T06:00:00+08:00')
+  const after = { ...before, window: { start: '08:30', end: '09:30' } }
+  const calls = []
+  const scheduler = fakeScheduler(env, after, calls)
+  t.after(() => scheduler.stop())
+
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T06:10:00+08:00') })
+  await scheduler.tick()
+  const state = await loadState(env)
+  const plan = state.plans.demo
+  assert.notEqual(plan.scheduleHash, seeded.scheduleHash, '换窗口后应重抽')
+  assert.equal(plan.scheduleHash, scheduleHash(providerConfig(after, 'demo').schedule))
+  assert.ok(plan.minutes >= 8 * 60 + 30 && plan.minutes <= 9 * 60 + 30)
+  assert.deepEqual(calls, [])
+})
+
+test('重启场景：新 scheduler 沿用既有 plan，不重新抽也不提前签', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cfg = {
+    enabled: true, time: '09:00', scheduleMode: 'random', catchUp: true,
+    window: { start: '07:00', end: '09:00' }, providers: {},
+  }
+  const first = await ensurePlan('demo', providerConfig(cfg, 'demo').schedule, new Date('2026-12-15T06:00:00+08:00'), env)
+
+  const calls = []
+  const scheduler = fakeScheduler(env, cfg, calls)
+  t.after(() => scheduler.stop())
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T06:30:00+08:00') })
+  await scheduler.tick()
+  const again = (await loadState(env)).plans.demo
+  assert.deepEqual(again, first, '重启后必须沿用同一份计划')
+  assert.deepEqual(calls, [])
+})
+
+test('catchUp=false + 固定时间：正好 30 分钟仍然补签', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cfg = {
+    enabled: true, time: '09:00', scheduleMode: 'fixed', catchUp: false,
+    window: { start: '07:00', end: '09:00' }, providers: {},
+  }
+  const calls = []
+  const scheduler = fakeScheduler(env, cfg, calls)
+  t.after(() => scheduler.stop())
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T09:30:00+08:00') })
+  await scheduler.tick()
+  assert.deepEqual(calls, ['demo'])
+})
+
+test('catchUp=false + 固定时间：超过 30 分钟不补签', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cfg = {
+    enabled: true, time: '09:00', scheduleMode: 'fixed', catchUp: false,
+    window: { start: '07:00', end: '09:00' }, providers: {},
+  }
+  const calls = []
+  const scheduler = fakeScheduler(env, cfg, calls)
+  t.after(() => scheduler.stop())
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T09:31:00+08:00') })
+  await scheduler.tick()
+  assert.deepEqual(calls, [])
+})
+
+test('needs_login 不按失败退避（重试没用），当天也不标完成', async (t) => {
+  const { dir, env } = await tempEnv()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cfg = { enabled: true, time: '00:00', scheduleMode: 'fixed', catchUp: true, providers: {} }
+  const calls = []
+  const scheduler = createScheduler({
+    config: async () => cfg,
+    state: () => loadState(env),
+    providers: () => [{ id: 'demo' }],
+    env,
+    run: async (only) => {
+      calls.push(...(only || []))
+      return [{ provider: 'demo', ok: false, outcome: 'needs_login', message: '登录过期' }]
+    },
+  })
+  t.after(() => scheduler.stop())
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T10:00:00+08:00') })
+  await scheduler.tick()
+  await scheduler.tick()
+  assert.equal(calls.length, 1, '当天只提示一次，不反复重试')
+  assert.equal(scheduler.failuresOf('demo'), 0, 'needs_login 不该计入失败退避')
+})
