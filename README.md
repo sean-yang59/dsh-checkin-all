@@ -5,7 +5,7 @@
 [![license](https://img.shields.io/npm/l/dsh-checkin-all?style=flat-square&color=green)](./LICENSE)
 [![node](https://img.shields.io/node/v/dsh-checkin-all?style=flat-square&logo=node.js)](https://nodejs.org)
 [![dsh](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-4B32C3?style=flat-square)](https://github.com/deepseek-ai/dsh)
-[![tests](https://img.shields.io/badge/tests-337%20passing-brightgreen?style=flat-square)](./test)
+[![tests](https://img.shields.io/badge/tests-351%20passing-brightgreen?style=flat-square)](./test)
 [![services](https://img.shields.io/badge/%E5%86%85%E7%BD%AE%E6%9C%8D%E5%8A%A1-15-2f6bff?style=flat-square)](#支持的服务)
 
 **签到 / 自动签到 / 每日签到 / 打卡 / 领积分 / 多账号 / DIY 自定义签到 / Epic 免费游戏 / 每周喜加一 / DeepSeek Harness 插件**
@@ -709,28 +709,24 @@ POST {endpoint}/v2/billing/meter/get-user-resource         余额
 
 商汤「小浣熊」（[xiaohuanxiong.com](https://xiaohuanxiong.com)）的每日积分（`lib/providers/xiaohuanxiong.js`）。
 
-**它没有「点一下签到」的按钮**——每日积分是服务端发的：
+免费版每天可领 300 积分，实际额度和有效期以官网为准。插件先查当天的余额和流水。如果还没到账，或当天积分将在今天到期，就按 `dsh-model` 的方式调用 `user_info` 触发登录，再核对流水和有效期。仍未确认到账时，继续发登录心跳并尝试桌面端领取。
 
-- 每天 **00:00（北京时间）** 自动发当日额度，默认当天 24:00 清零
-- **当天登录一次**，有效期就从「当天 24:00」延长到 **7 天**（这就是「打卡」的全部意义）
-- 免费版 300 积分/日；个人升级版 500/日 + 10000/月；企业版 1000/日/人 + 30000/月
-
-所以插件的「签到」= 用你的登录态读一遍账户，确认今天的额度到账了、顺手发一次心跳续期；
-如果流水里还没有今天的 `daily_grant`，再按官方桌面端的**两步领取**补一次：
+**面板显示「待确认」时**，插件会按自动签到设置重试。如果[小浣熊工作台](https://xiaohuanxiong.com/work/home)仍显示「今日积分待领取」，请用同一账号在当天结束前点「领取积分」，按网页提示完成验证。回来点「立刻签到」即可核对余额并更新签到记录。
 
 ```
 GET  /api/web/points/v1/balance                                余额（available_points / user_category）
 GET  /api/web/points/v2/bills?paging.limit=20&type=all         积分流水（biz_type=daily_grant / daily_expire）
-POST /api/web/auth/v1/devices_current_heartbeat                登录心跳（当日登录 → 有效期延长到 7 天）
-GET  /api/web/office/v3/setting_info                           激活当日 Web 会话（团队号走 /api/web/org/user/office/v1/setting_info）
-POST /api/web/desktop/v1/login/points/grant                    领取每日积分（空 body，返回 data.granted）
+GET  /api/web/office/v3/setting_info                           每日领取状态（团队号走 /api/web/org/user/office/v1/setting_info）
+GET  /api/web/auth/v1/user_info                               触发当日登录（只读查询和刷新面板跳过此步）
+POST /api/web/auth/v1/devices_current_heartbeat                登录心跳
+POST /api/web/desktop/v1/login/points/grant                    尝试领取每日积分
 ```
 
-判定：流水里今天有 `biz_type=daily_grant` → `already_claimed`（已到账，不动）；
-没有 → 发心跳 → 再查一次流水，到账了就 `claimed`；还没到 → `setting_info` + `points/grant` 两步领取：
-`granted:true` 本次领到（`claimed`），`granted:false` 今日已领过（`already_claimed`），
-都还没成 / 5xx / 网络错误 → `not_yet`（稍后自动重试）；401 仍转 `needs_login`。
-面板读流水为空时也会看 `setting_info` 的 `daily_point_claim`（`status=claimed` 即显示已领）。
+签到、只读查询和面板都按北京时间核对当天的 `daily_grant` 流水。流水未刷新时，再查 `setting_info` 中的 `daily_point_claim.status` 是否为 `claimed`。
+
+- 签到前已确认到账，返回 `already_claimed`，跳过心跳和领取。若登录后同一笔积分的 `expire_at` 延长到北京时间次日或更晚，显示续期日期，本次新增记 0 分。
+- 登录、心跳或领取后首次确认到账，返回 `claimed`，跳过后续领取步骤。桌面接口返回 `granted: false` 仅表示本次未发放。
+- 复查仍未确认到账，返回 `not_yet`，记 0 分并保留重试机会。登录失效时返回 `needs_login`。
 
 **登录：点卡片上的「登录」，弹一个窗口，你自己登（`lib/providers/xiaohuanxiong-login.js`）**
 

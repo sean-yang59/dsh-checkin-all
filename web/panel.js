@@ -59,10 +59,18 @@ function savePrefs(next) {
 }
 let PREFS = loadPrefs()
 
+function xhxPending(p) {
+  if (p?.id !== 'xiaohuanxiong') return false
+  const st = p.state || {}
+  const pending = a => a?.outcome === 'not_yet' && a.day === st.recent?.[0]?.day
+  return pending(st.lastAttempt) || Object.values(st.accounts || {}).some(pending)
+}
+
 /** 「不用关注」的服务：自动折起来，省地方 */
 function isIdle(p) {
   const st = p.state || {}
   if (!p.account || !p.account.loggedIn) return true          // 未登录
+  if (xhxPending(p)) return false                           // 可能还需网页领取
   if (!p.config || !p.config.enabled) return true             // 自动签到关着
   const last = st.lastAttempt
   const outcome = (last && last.outcome) || ''
@@ -141,6 +149,7 @@ function cardHTML(p, { dragging = false } = {}) {
   const st = p.state || {}
   const last = st.lastAttempt
   const todayDone = st.claimedToday
+  const pendingPoints = xhxPending(p)
   const on = p.config && p.config.enabled
   const lastOutcome = (last && last.outcome) || ''
   const benign = lastOutcome === 'no_task' || lastOutcome === 'not_yet'
@@ -162,6 +171,9 @@ function cardHTML(p, { dragging = false } = {}) {
   } else if (!loggedIn) {
     checkKind = 'idle'
     checkText = '无法签'
+  } else if (pendingPoints) {
+    checkKind = 'warn'
+    checkText = '待确认'
   } else if (todayDone) {
     checkKind = 'ok'
     checkText = p.id === 'epic' ? '本周已领' : last && last.points > 0 ? `已签 +${last.points}` : '已签'
@@ -183,6 +195,7 @@ function cardHTML(p, { dragging = false } = {}) {
   let description
   if (expired) description = '登录已过期，请重新登录后再签到'
   else if (!loggedIn) description = `${loginText}，登录后即可使用自动签到`
+  else if (pendingPoints) description = '到官网确认积分'
   else if (todayDone) {
     description = p.id === 'epic'
       ? '已登录，本周免费游戏已领取'
@@ -458,7 +471,11 @@ function renderDetail() {
         }</span></div>
       ${isEpic ? '' : `<div class="row"><span class="label">连续签到</span>
         <span class="value">${st.streak ? `${st.streak} 天` : '—'}</span></div>`}
-      ${isEpic ? '' : `<div class="row"><span class="label">累计${esc(p.unit)}</span>
+      ${p.id === 'xiaohuanxiong' ? `<div class="row"><span class="label">可用积分</span>
+        <span class="value" id="xhx-balance">—</span></div>
+      <div id="xhx-claim" class="row${xhxPending(p) ? '' : ' hidden'}">
+        <span class="label"><a class="link" href="https://xiaohuanxiong.com/work/home" target="_blank" rel="noreferrer">去官网领取 ↗</a></span>
+        <span class="value">同一账号领取后点「立刻签到」核对</span></div>` : isEpic ? '' : `<div class="row"><span class="label">累计${esc(p.unit)}</span>
         <span class="value">${(() => {
           const cached = PANELS.get(p.id)
           const accountTotal = cached && (cached.accountCredits ?? cached.totalClaimedCredits ?? cached.totalPoints)
@@ -466,7 +483,7 @@ function renderDetail() {
           return shown ? `${shown}` : '—'
         })()}</span></div>`}
       ${lastText ? `<div class="row"><span class="label">最近一次</span>
-        <span class="value ${last.ok ? 'ok' : 'bad'}">${esc(lastText)}</span></div>` : ''}
+        <span class="value ${xhxPending(p) ? 'warn' : last.ok ? 'ok' : 'bad'}">${esc(lastText)}</span></div>` : ''}
       ${accountRows(st.accounts)}
     </section>
 
@@ -925,7 +942,7 @@ async function removeQoderPat(id) {
 function accountRows(accounts) {
   const list = accounts && typeof accounts === 'object' ? Object.values(accounts) : []
   if (list.length < 2) return ''
-  const tone = (a) => (a.ok ? 'ok' : ['no_task', 'not_yet'].includes(a.outcome) ? 'warn' : 'bad')
+  const tone = (a) => (['no_task', 'not_yet'].includes(a.outcome) ? 'warn' : a.ok ? 'ok' : 'bad')
   return list.map((a) => `<div class="row"><span class="label">· ${esc(a.label || '账号')}</span>
         <span class="value ${tone(a)}">${esc(a.message || a.outcome || '')}</span></div>`).join('')
 }
@@ -1432,7 +1449,10 @@ function renderWeek(panel) {
   }
   if (!isDaily && panel.consecutiveDays !== undefined) parts.push(`连续 ${panel.consecutiveDays} 天`)
   if (!isDaily) parts.push(`本周已领 ${panel.claimedDays} 天，共 ${panel.totalPoints}`)
-  if (panel.accountCredits) parts.push(`账户累计 ${panel.accountCredits}`)
+  if (CURRENT === 'xiaohuanxiong') {
+    $('#xhx-balance').textContent = panel.accountCredits ?? '—'
+    $('#xhx-claim').classList.toggle('hidden', !panel.claimable && !xhxPending(providerOf(CURRENT)))
+  } else if (panel.accountCredits) parts.push(`账户累计 ${panel.accountCredits}`)
   note.textContent = parts.join(' · ')
   note.classList.remove('hidden')
 }
@@ -1548,11 +1568,15 @@ async function checkin(id) {
   try {
     const r = await api('/checkin', { method: 'POST', body: { id } })
     if (r.ok) {
-      const kind = r.result.outcome === 'claimed' ? 'ok' : r.result.outcome === 'to_claim' ? 'warn' : 'info'
+      const pending = id === 'xiaohuanxiong' && (r.result.outcome === 'not_yet'
+        || r.result.perAccount?.some(a => a.outcome === 'not_yet'))
+      const kind = pending || r.result.outcome === 'to_claim' ? 'warn' : r.result.outcome === 'claimed' ? 'ok' : 'info'
       banner(r.result.message || '签到完成', kind)
       if (r.result.panel) {
         PANELS.set(id, r.result.panel)
         if (id === CURRENT) renderWeek(r.result.panel)
+      } else if (id === 'xiaohuanxiong') {
+        PANELS.delete(id)
       } else if (id === 'epic') {
         void loadPanel(id, { force: true })
       }
@@ -1566,7 +1590,8 @@ async function checkin(id) {
       STATUS = r.status
       renderIndex()
       const st = providerOf(id)
-      if (st) renderHistory(st.state.recent)
+      if (id === 'xiaohuanxiong' && id === CURRENT && st) renderDetail()
+      else if (st) renderHistory(st.state.recent)
     } else {
       await refresh({ withPanels: false })
     }
