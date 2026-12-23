@@ -8,37 +8,49 @@
 <link rel="stylesheet" href="/api-dsh-checkin-all/panel.css">
 </head>
 <body>
-<div class="wrap">
+<div id="page" class="page">
 
-  <!-- 顶部索引：每个签到服务一张卡，点一下切到下面那页 -->
-  <header class="head">
-    <div class="head-title" id="back-home" role="button" tabindex="0" title="点一下回到全部卡片">
-      <span class="logo">✓</span>
-      <div>
-        <h1>自动签到</h1>
-        <p id="subtitle" class="sub">每天自动领积分</p>
+  <!-- 左：服务列表（整页入口点进来就是这一页） -->
+  <div class="listPane">
+    <div class="pageScroll">
+      <div class="pageContent">
+        <header class="pageHeading">
+          <div class="pageTitle">
+            <h1>自动签到</h1>
+            <p id="subtitle" class="sub">每天自动领积分</p>
+          </div>
+          <div class="pageActions">
+            <span id="version" class="version-badge"></span>
+            <button type="button" class="btn" id="btn-checkin-all">全部签到</button>
+            <button type="button" class="btn primary" id="btn-add-service">＋ 添加服务</button>
+          </div>
+        </header>
+
+        <section id="epic-home" class="card epic-home hidden" aria-label="Epic 每周免费游戏"></section>
+
+        <section id="banner" class="banner hidden"></section>
+
+        <ul id="index" class="listRows" aria-label="签到服务"></ul>
+        <div id="empty" class="empty hidden">没有可用的签到服务</div>
+
+        <button type="button" id="idle-toggle" class="igroup-toggle hidden"></button>
+        <ul id="idle-group" class="listRows groups hidden" aria-label="不用关注的服务"></ul>
+
+        <footer class="foot">
+          <span>凭据来自本机的 App，不经过任何第三方</span>
+        </footer>
       </div>
     </div>
-    <span id="version" class="version-badge"></span>
-  </header>
+  </div>
 
-  <nav id="index" class="index" aria-label="签到服务">
-    <div class="index-loading muted">读取中…</div>
-  </nav>
-
-  <!-- Epic 每周免费游戏：不是签到，单独一张卡，首页直接能领 -->
-  <section id="epic-home" class="card epic-home hidden" aria-label="Epic 每周免费游戏"></section>
-
-  <section id="banner" class="banner hidden"></section>
-
-  <!-- 当前选中服务的内容 -->
-  <main id="detail" class="detail">
-    <div class="detail-loading muted">读取中…</div>
-  </main>
-
-  <footer class="foot">
-    <span>凭据来自本机的 App，不经过任何第三方</span>
-  </footer>
+  <!-- 右：选中服务的详情 -->
+  <aside id="detail" class="detail hidden" aria-label="服务详情">
+    <div class="detailScroll">
+      <div class="detailContent">
+        <div class="detail-loading muted">读取中…</div>
+      </div>
+    </div>
+  </aside>
 </div>
 
 <section id="login" class="modal hidden">
@@ -69,7 +81,7 @@
 <section id="addsvc" class="modal hidden">
   <div class="modal-box wide">
     <h3>添加签到服务</h3>
-    <p class="muted">两种方式：让 DSH 的 AI 帮你查接口，或者你已经知道接口就直接粘贴定义。</p>
+    <p class="muted">两种方式：让 DSH 的 AI 帮你查接口，或者你已经知道接口就直接粘贴定义。也支持「本地脚本」：粘贴一份带 script 的 JSON 就能定时跑命令。</p>
 
     <div class="tabs">
       <button type="button" class="tab on" data-tab="ai">让 AI 帮我做</button>
@@ -78,6 +90,13 @@
 
     <div id="tab-ai" class="tabpane">
       <p class="hint">复制下面这段，发到 DSH 对话里。AI 会问你细节、帮你查接口，最后给一段 JSON。</p>
+      <div class="field">
+        <label for="addsvc-kind">类型</label>
+        <select id="addsvc-kind">
+          <option value="http">网页接口（HTTP）</option>
+          <option value="script">本地脚本（跑命令）</option>
+        </select>
+      </div>
       <textarea id="addsvc-prompt" rows="7" readonly></textarea>
       <div class="actions">
         <button class="btn primary" id="btn-copy-prompt">复制提示词</button>

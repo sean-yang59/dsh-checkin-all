@@ -41,9 +41,13 @@
 
 * { box-sizing: border-box; }
 
+html, body { height: 100%; }
+
 body {
   margin: 0;
-  padding: 14px;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
   font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -607,3 +611,97 @@ body.cards-only .foot { padding-bottom: 12px; }
 .eacc.missing .eacc-state { color: var(--warn); }
 .eacc.locked { color: var(--t3); }
 .eweek-head .echip + .echip { margin-left: 2px; }
+
+/* ── 整页两栏布局：左侧服务列表 + 右侧详情 ── */
+.page { display: flex; height: 100%; min-height: 0; overflow: hidden; }
+
+.listPane { flex: 1 1 auto; min-width: 0; display: flex; min-height: 0; }
+.pageScroll { flex: 1 1 auto; min-width: 0; overflow-y: auto; }
+.pageContent {
+  max-width: calc(960px + 2 * clamp(24px, 4vw, 48px));
+  margin: 0 auto;
+  padding: 0 clamp(24px, 4vw, 48px) 48px;
+}
+
+.pageHeading {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap;
+  padding-top: 28px; margin-bottom: 24px;
+}
+.pageTitle { min-width: 0; }
+.pageTitle h1 { margin: 0; font-size: 20px; font-weight: 500; letter-spacing: -.01em; }
+.pageTitle .sub { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
+.pageActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 服务列表：VS Code 扩展列表式行 */
+.listRows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.prow-item { position: relative; }
+.prow-item[draggable="true"] { cursor: grab; }
+.prow-item.dragging { opacity: .4; }
+.prow-item.drop-target { box-shadow: 0 0 0 2px var(--accent) inset; border-radius: 8px; }
+.prow {
+  appearance: none; font-family: inherit; text-align: left; cursor: pointer;
+  width: 100%; display: flex; align-items: center; gap: 12px;
+  padding: 8px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text);
+  transition: background .15s;
+}
+.prow:hover { background: var(--panel-2); }
+.prow.on { background: color-mix(in srgb, var(--brand, var(--accent)) 8%, transparent); }
+@supports not (background: color-mix(in srgb, red 8%, white)) {
+  .prow.on { background: var(--panel-2); }
+}
+
+.empty { padding: 32px 8px; color: var(--t3); font-size: 13px; text-align: center; }
+.listRows.groups { margin-top: 4px; }
+
+/* 右侧详情 */
+.detail {
+  flex: 0 0 47%;
+  min-width: 0; min-height: 0;
+  display: flex; flex-direction: column;
+  border-left: .5px solid var(--line);
+  background: var(--panel);
+  --detail-gutter: 24px;
+}
+.detail.hidden { display: none; }
+.detailScroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.detailContent { padding: 24px var(--detail-gutter) 48px; display: flex; flex-direction: column; gap: 12px; }
+
+@media (max-width: 1100px) {
+  .detail { --detail-gutter: 20px; flex-basis: 45%; }
+}
+@media (max-width: 760px) {
+  .page.hasDetails .listPane { display: none; }
+  .detail { flex: 1 1 100%; border-left: 0; --detail-gutter: 16px; }
+  .pageContent { padding: 0 16px 32px; }
+  .pageHeading { padding-top: 18px; margin-bottom: 16px; }
+}
+
+/* 表单：下拉框沿用输入框的样子 */
+select {
+  font-family: inherit; font-size: 12.5px; padding: 3px 8px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+}
+.field > input[type="text"],
+.field > input[type="number"] {
+  font-family: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+  min-width: 0; flex: 1 1 200px;
+}
+.field > textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px; line-height: 1.55; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2);
+  color: var(--text); resize: vertical; flex: 1 1 260px; min-width: 0;
+}
+.field > input:disabled, .field > textarea:disabled, .field > select:disabled { opacity: .65; }
+
+/* 本地脚本测试输出 */
+.script-out {
+  margin: 10px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px;
+  color: var(--t2);
+}

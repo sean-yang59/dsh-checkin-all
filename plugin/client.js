@@ -3,8 +3,8 @@
 //
 // 手写单文件 bundle，没有构建链：由 dsh web 客户端的 ModuleLoader 注入（写法照 dsh-pick / dsh-tingdong）。
 // 挂两处：
-//   - 对话页右侧栏的一个页签（完整面板，iframe 指向 /api-dsh-checkin-all/panel）
-//   - 「设置 → MiniMax 签到」（精简版：状态 / 立刻签 / 开关 / 打开面板）
+//   - 左侧栏的一个入口（点开是整页面板，iframe 指向 /api-dsh-checkin-all/panel）
+//   - 「设置 → 自动签到」（精简版：状态 / 立刻签 / 开关 / 打开面板）
 // 硬约束：界面崩了不能影响 dsh，注册一律包在 try/catch 里。
 
 window.__ModuleLoader__.load({
@@ -115,9 +115,17 @@ window.__ModuleLoader__.load({
         const account = (p && p.account) || {}
         const st = (p && p.state) || {}
         const own = (p && p.config) || {}
+        const schedule = (p && p.schedule) || null
+        const plan = (p && p.plan) || null
         const last = st.lastAttempt || null
         const bits = [account.label || (account.loggedIn ? L('已登录', 'Signed in') : L('未登录', 'Not signed in'))]
         if (own.enabled === false) bits.push(L('自动签到已关', 'auto off'))
+        else if (schedule && schedule.mode === 'random') bits.push(L(`窗口 ${schedule.window.start}-${schedule.window.end} 随机`, `random in ${schedule.window.start}-${schedule.window.end}`))
+        if (plan && Number.isInteger(plan.minutes)) {
+          const hh = String(Math.floor(plan.minutes / 60)).padStart(2, '0')
+          const mm = String(plan.minutes % 60).padStart(2, '0')
+          bits.push(L(`今日 ${hh}:${mm}`, `today ${hh}:${mm}`))
+        }
         if (st.claimedToday) bits.push(L('今天已签', 'done today'))
         if (st.streak) bits.push(L(`连续 ${st.streak} 天`, `${st.streak} days`))
         if (last && last.ok === false && (last.message || last.outcome)) bits.push(String(last.message || last.outcome))
@@ -128,11 +136,15 @@ window.__ModuleLoader__.load({
           tone: !account.loggedIn ? 'bad' : last && last.ok === false ? 'warn' : 'ok',
         })
       })
+      const win = (config.window && typeof config.window === 'object') ? config.window : { start: '07:00', end: '09:00' }
+      const random = config.scheduleMode === 'random'
       return h('div', null,
         h(Row, {
           label: L('自动签到', 'Schedule'),
           value: config.enabled
-            ? L(`每天 ${config.time || '—'}${timeZone ? `（${timeZone}）` : ''}`, `Daily ${config.time || '—'}${timeZone ? ` (${timeZone})` : ''}`)
+            ? (random
+                ? L(`窗口 ${win.start}-${win.end} 内随机${timeZone ? `（${timeZone}）` : ''}`, `random in ${win.start}-${win.end}${timeZone ? ` (${timeZone})` : ''}`)
+                : L(`每天 ${config.time || '—'}${timeZone ? `（${timeZone}）` : ''}`, `Daily ${config.time || '—'}${timeZone ? ` (${timeZone})` : ''}`))
             : L('已关闭', 'Off'),
           tone: config.enabled ? undefined : 'warn',
         }),
@@ -155,46 +167,23 @@ window.__ModuleLoader__.load({
       return reply && reply.ok === false ? L('失败', 'Failed') : L('完成', 'Done')
     }
 
-    // —— 右侧栏的完整面板：标题行 + iframe ——
-    function MiniMaxPanel() {
-      const { status, error, reload } = useStatus()
-      const [busy, setBusy] = useState(false)
-      const [msg, setMsg] = useState('')
-
-      const checkin = async () => {
-        setBusy(true); setMsg('')
-        try {
-          setMsg(checkinMessage(await api('checkin', 'POST')))
-          reload()
-        } catch (e) {
-          setMsg(L('请求失败：', 'Request failed: ') + e.message)
-        } finally {
-          setBusy(false)
-        }
-      }
-
+    // —— 整页面板：全幅 iframe（左侧栏入口点进来就是这个） ——
+    function CheckinPage() {
       return h('div', {
-        style: { color: C.text, height: '100%', display: 'flex', flexDirection: 'column', padding: '10px 12px', boxSizing: 'border-box' },
+        style: {
+          width: '100%', height: '100%', minHeight: 0,
+          display: 'flex', flexDirection: 'column', color: C.text,
+        },
       },
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' } },
-          h('span', { style: { fontSize: 15, fontWeight: 650 } }, L('自动签到', 'Auto check-in')),
-          h(Btn, { onClick: checkin, disabled: busy, primary: true }, busy ? L('签到中…', 'Signing…') : L('立刻签到', 'Check in')),
-          h('span', { style: { flex: 1 } }),
-          error ? h('span', { style: { fontSize: 11.5, color: C.danger } }, error) : null),
-        msg ? h('div', { style: { fontSize: 12, color: C.sub, marginBottom: 8 } }, msg) : null,
         h('iframe', {
           src: BASE + '/panel',
           title: 'dsh-checkin-all',
-          style: {
-            width: '100%', flex: '1 1 0', minHeight: 0,
-            border: '1px solid ' + C.border, borderRadius: 10,
-            background: 'transparent', display: 'block',
-          },
+          style: { width: '100%', height: '100%', border: 0, display: 'block', flex: '1 1 auto', minHeight: 0, background: 'transparent' },
         }))
     }
 
     // —— 设置页 ——
-    let sidebarRightApi = null
+    let panelApi = null
 
     function SettingsSection() {
       const { status, error, reload } = useStatus()
@@ -223,12 +212,13 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const openSidebar = () => {
+      const openPanel = () => {
         try {
-          sidebarRightApi.openTab(SIDEBAR_KIND)
-          setOpenMsg(L('已在右侧栏打开，关闭设置就能看到', 'Opened in the right sidebar; close Settings to see it'))
+          if (!panelApi || typeof panelApi.selectPanel !== 'function') throw new Error('no panel api')
+          panelApi.selectPanel(PANEL_ID)
+          setOpenMsg(L('已切换到「自动签到」页', 'Opened the Auto check-in page'))
         } catch {
-          setOpenMsg(L('先回到一个对话，再从右侧栏打开', 'Go back to a conversation first'))
+          setOpenMsg(L('在左侧栏点「自动签到」打开', 'Open it from the left sidebar'))
         }
       }
 
@@ -248,71 +238,71 @@ window.__ModuleLoader__.load({
 
         h(Section, { title: L('怎么打开', 'How to open') },
           h('div', null, L(
-            '完整的签到面板在对话页的右侧栏：打开右侧栏，在引导页里点「自动签到」。',
-            'The full panel lives in the conversation\'s right sidebar: open the sidebar and choose "Auto check-in".')),
-          sidebarRightApi
-            ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
-                h(Btn, { onClick: openSidebar }, L('在右侧栏打开', 'Open in right sidebar')),
-                openMsg ? h('span', { style: { fontSize: 12, color: C.faint } }, openMsg) : null)
-            : null),
+            '完整的签到面板在左侧栏：点「自动签到」就能整页打开。',
+            'The full panel lives in the left sidebar: click "Auto check-in".')),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
+            h(Btn, { onClick: openPanel }, L('打开面板', 'Open panel')),
+            openMsg ? h('span', { style: { fontSize: 12, color: C.faint } }, openMsg) : null)),
 
         h(Section, { title: L('它怎么工作', 'How it works') },
           h('div', null, L(
             '各服务使用本机 App 的登录或面板里添加的令牌、Cookie。Qoder 仅在 macOS 支持自动读取 App 登录。' +
-            '每天到点（北京时间）调用各服务的官方签到接口签一次。不保存你的账号密码，也不上传任何东西。',
+            '每天到点（北京时间）调用各服务的官方签到接口签一次；也可以设成「窗口内随机一个时刻」。不保存你的账号密码，也不上传任何东西。',
             'Services use local app sign-ins or tokens and cookies added in the panel. Qoder app sign-in is available on macOS only. ' +
-            'The plugin calls each service\'s check-in endpoint once a day at your chosen time (Beijing time). ' +
+            'The plugin signs in once a day at your chosen time (Beijing time), or at a random time inside a window. ' +
             'No password is stored and nothing is uploaded.'))),
 
         h(Section, { title: L('在对话里用', 'From the chat') },
           h('div', null, L(
-            '直接说「帮我签到」「MiniMax 积分还有多少」「以后每天 8 点签」就行。命令：/minimax 状态｜签到｜时间 09:00｜开启｜关闭｜登录',
+            '直接说「帮我签到」「MiniMax 积分还有多少」「以后每天 8 点签」就行。命令：/checkin 状态｜签到｜时间 09:00｜开启｜关闭｜登录',
             'Just say "check in for me", "how many MiniMax points do I have", "sign me in at 8am daily". ' +
-            'Commands: /minimax status | checkin | time 09:00 | on | off | login'))))
+            'Commands: /checkin status | checkin | time 09:00 | on | off | login'))))
     }
 
-    const SIDEBAR_TAB_ID = 'dsh-checkin-all/panel'
-    const SIDEBAR_KIND = 'dsh-checkin-all'
+    const PANEL_ID = 'dsh-checkin-all'
 
-    function MinimaxIcon({ size = 16 }) {
-      return h('svg', { width: size, height: size, viewBox: '0 0 32 32', fill: 'none' },
+    function PanelIcon({ size = 16, active }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 32 32', fill: 'none',
+        style: active ? { opacity: 1 } : undefined,
+      },
         h('rect', { x: 3, y: 3, width: 26, height: 26, rx: 7, stroke: 'currentColor', strokeWidth: 2.2 }),
         h('path', { d: 'M10 17l4 4 8-9', stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round' }))
     }
 
-    const injectSlots = ['slots']
+    const injectSlots = ['slots', 'layout']
 
     function apply(ctx) {
+      const effect = (fn, label) => (ctx.effect ? ctx.effect(fn, label) : fn())
+
+      // 左侧栏入口 + 整页：不再占对话页右侧栏
       try {
-        ctx.inject && ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
-          const right = (scope.get && scope.get('sidebarRight')) || scope.sidebarRight
-          const tabs = (scope.get && scope.get('sidebarRightTabs')) || scope.sidebarRightTabs
-          if (!tabs || typeof tabs.register !== 'function') return
-          const effect = (fn, label) => (scope.effect ? scope.effect(fn, label) : fn())
-          effect(() => tabs.register({
-            id: SIDEBAR_TAB_ID,
-            kind: SIDEBAR_KIND,
-            priority: 'extension',
-            keepMounted: true,
-            title: () => L('自动签到', 'Auto check-in'),
-            guide: [{
-              id: 'dsh-checkin-all',
-              order: 72,
-              title: () => L('自动签到', 'Auto check-in'),
-              description: () => L('MiniMax Code / WPS 灵犀 每天自动领积分', 'Auto-claim points for MiniMax Code and WPS Lingxi'),
-              icon: MinimaxIcon,
-            }],
-          }), 'dsh-checkin-all: sidebar type')
-          const slots = scope.slots || ctx.slots
-          const body = () => slots.register({ name: 'sidebar.right.pane.tab', key: SIDEBAR_TAB_ID }, MiniMaxPanel)
-          effect(() => (slots.inject ? slots.inject('sidebar.right.pane.tab', body) : body()), 'dsh-checkin-all: sidebar body')
-          if (right && typeof right.openTab === 'function') {
-            sidebarRightApi = right
-            effect(() => () => { if (sidebarRightApi === right) sidebarRightApi = null }, 'dsh-checkin-all: sidebar api')
-          }
-        })
+        const slots = ctx.slots || (ctx.get && ctx.get('slots'))
+        if (!slots || typeof slots.register !== 'function') throw new Error('no slots')
+        effect(() => slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          // 紧跟「插件」那一组
+          order: 1,
+          label: () => L('自动签到', 'Auto check-in'),
+          icon: PanelIcon,
+        }), 'dsh-checkin-all: sidebar panellist')
+        effect(() => (slots.inject
+          ? slots.inject('main', () => slots.register({ name: 'main', key: PANEL_ID }, CheckinPage))
+          : slots.register({ name: 'main', key: PANEL_ID }, CheckinPage)), 'dsh-checkin-all: main page')
       } catch (error) {
-        console.warn('[dsh-checkin-all] 右侧栏注册失败', error)
+        console.warn('[dsh-checkin-all] 左侧栏注册失败', error)
+      }
+
+      // 设置页里的「打开面板」需要 layout 的 selectPanel
+      try {
+        const layout = ctx.layout || (ctx.get && ctx.get('layout'))
+        if (layout && typeof layout.selectPanel === 'function') {
+          panelApi = layout
+          effect(() => () => { if (panelApi === layout) panelApi = null }, 'dsh-checkin-all: layout api')
+        }
+      } catch (error) {
+        console.warn('[dsh-checkin-all] layout 取用失败', error)
       }
 
       try {

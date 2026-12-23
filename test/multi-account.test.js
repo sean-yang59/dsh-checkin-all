@@ -175,6 +175,7 @@ test('定时器：有账号没签上就按失败退避，不标成今天已完�
   const scheduler = createScheduler({
     config: async () => ({ enabled: true, time: '00:00', catchUp: true, providers: {} }),
     state: () => loadState(env),
+    env,
     providers: () => [{ id: 'demo' }],
     run: async () => {
       calls += 1
