@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 import {
   normalizeDumateDualPanel, describeDumateDualPanel, desktopExtras,
-  createDumateProvider, beijingDayKey, DUMATE_VERSION,
+  createDumateProvider, beijingDayKey, DUMATE_VERSION, summarizeDraws,
 } from '../lib/providers/dumate.js'
 import { addAccount } from '../lib/checkin-secrets.js'
 
@@ -221,4 +221,152 @@ test('DuMate 双端签到：网页端已签但客户端读不到 → 抛错让�
       globalThis.fetch = origFetch
     }
   })
+})
+// ── 成长计划抽奖 ───────────────────────────────────────────────────────────────
+
+/**
+ * mock 一套「成长计划」接口。
+ * signin: 'already' 两端今天都已签（只看抽奖）/ 'fresh' 两端都还没签（签到 + 抽奖）
+ */
+function mockLottery({ remaining, prizes = [], signin = 'already' }) {
+  const signedAtStart = signin !== 'fresh'
+  const state = { remaining, posted: [], statusCalls: 0, total: 9000, signed: { web: signedAtStart, desktop: signedAtStart } }
+  globalThis.fetch = async (url, opts = {}) => {
+    const path = String(url).replace('https://console.bce.baidu.com', '')
+    const ct = (opts.headers || {})['x-dumate-client-type']
+    if (path.startsWith('/api/dumate/activity/growth-plan/draw/status')) {
+      state.statusCalls += 1
+      return jsonResponse({ success: true, result: { remaining_draws: state.remaining, prizes: [], my_prizes: [] } })
+    }
+    if (path === '/api/dumate/activity/growth-plan/draw' && opts.method === 'POST') {
+      state.posted.push({ body: JSON.parse(opts.body || '{}'), headers: opts.headers, clientType: ct })
+      const prize = prizes[state.posted.length - 1]
+      if (!state.remaining || !prize) return jsonResponse({ success: false, code: 410112, message: '抽奖次数不足' })
+      state.remaining -= 1
+      return jsonResponse({
+        success: true,
+        result: { draw_record_id: `dr_${state.posted.length}`, prize_value: 0, remaining_draws: state.remaining, ...prize },
+      })
+    }
+    if (path === '/api/dumate/points/loginBonus' && opts.method === 'POST') {
+      state.signed[ct] = true
+      state.total += ct === 'web' ? 200 : 300
+      return jsonResponse({ success: true, result: true })
+    }
+    if (path === '/api/dumate/points/loginBonusInfo') {
+      return jsonResponse({ success: true, result: info({ hasIssued: state.signed[ct], totalPoints: state.total }) })
+    }
+    return jsonResponse({ success: false, message: 'unexpected' }, 404)
+  }
+  return state
+}
+
+test('DuMate 抽奖：签到早签过但次数还在 → 照样抽，积分记账、实物奖提示去 App 领', async () => {
+  await withAccount(async (env) => {
+    const origFetch = globalThis.fetch
+    const state = mockLottery({
+      remaining: 2,
+      prizes: [
+        { prize_type: 'POINTS', prize_name: '1000积分', prize_value: 1000 },
+        { prize_type: 'PHYSICAL', prize_name: 'AirPods', prize_value: 999 },
+      ],
+    })
+    try {
+      const r = await createDumateProvider({ env }).run({})
+      assert.equal(r.outcome, 'claimed')
+      assert.equal(r.points, 1000)
+      assert.equal(state.posted.length, 2)
+      // request-id 同时进 body 和请求头，两次不是同一个
+      assert.ok(state.posted[0].body['x-bce-request-id'])
+      assert.equal(state.posted[0].headers['X-Bce-Request-Id'], state.posted[0].body['x-bce-request-id'])
+      assert.notEqual(state.posted[0].body['x-bce-request-id'], state.posted[1].body['x-bce-request-id'])
+      assert.equal(state.posted[0].body.source, 'pc')
+      assert.equal(state.posted[0].clientType, 'desktop')
+      assert.match(r.message, /抽奖 2 次：1000积分、AirPods/)
+      assert.match(r.message, /共 \+1000 积分/)
+      assert.match(r.message, /实物奖（AirPods）要去 App/)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+})
+
+test('DuMate 抽奖：新签到 + 抽到积分 → 当日积分是签到分加抽奖分', async () => {
+  await withAccount(async (env) => {
+    const origFetch = globalThis.fetch
+    const state = mockLottery({
+      remaining: 1,
+      signin: 'fresh',
+      prizes: [{ prize_type: 'POINTS', prize_name: '50积分', prize_value: 50 }],
+    })
+    try {
+      const r = await createDumateProvider({ env }).run({})
+      assert.equal(r.outcome, 'claimed')
+      assert.equal(r.points, 550)
+      assert.equal(state.posted.length, 1)
+      assert.match(r.message, /签到成功/)
+      assert.match(r.message, /抽奖 1 次：50积分，共 \+50 积分/)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+})
+
+test('DuMate 抽奖：次数不足只记一句失败，不影响签到结果', async () => {
+  await withAccount(async (env) => {
+    const origFetch = globalThis.fetch
+    mockLottery({ remaining: 1, prizes: [] })
+    try {
+      const r = await createDumateProvider({ env }).run({})
+      assert.equal(r.outcome, 'already_claimed')
+      assert.match(r.message, /抽奖失败：抽奖次数不足/)
+      assert.match(r.message, /双端都已签过/)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+})
+
+test('DuMate 抽奖：干跑只读次数，不发抽奖请求', async () => {
+  await withAccount(async (env) => {
+    const origFetch = globalThis.fetch
+    const state = mockLottery({ remaining: 3 })
+    try {
+      const r = await createDumateProvider({ env }).run({ dryRun: true })
+      assert.equal(r.outcome, 'dry-run')
+      assert.equal(state.posted.length, 0)
+      assert.match(r.message, /还有 3 次抽奖/)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+})
+
+test('DuMate 抽奖：DUMATE_DRAW=0 时完全不碰抽奖接口', async () => {
+  await withAccount(async (env) => {
+    const origFetch = globalThis.fetch
+    const state = mockLottery({ remaining: 5, signin: 'fresh', prizes: [{ prize_type: 'POINTS', prize_name: '50积分', prize_value: 50 }] })
+    try {
+      const r = await createDumateProvider({ env: { ...env, DUMATE_DRAW: '0' } }).run({})
+      assert.equal(r.outcome, 'claimed')
+      assert.equal(r.points, 500)
+      assert.equal(state.statusCalls, 0)
+      assert.equal(state.posted.length, 0)
+      assert.doesNotMatch(r.message, /抽奖/)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+})
+
+test('DuMate 抽奖结果汇总：只把积分奖算进积分，实物 / 会员卡只报名字', () => {
+  const s = summarizeDraws([
+    { type: 'POINTS', name: '50积分', value: 50 },
+    { type: 'MEMBERSHIP', name: '搭子Pro月卡', value: 59 },
+    { type: 'SURPRISE', name: '惊喜积分包', value: 0 },
+  ])
+  assert.equal(s.count, 3)
+  assert.equal(s.points, 50)
+  assert.deepEqual(s.names, ['50积分', '搭子Pro月卡', '惊喜积分包'])
+  assert.equal(s.physical.length, 0)
 })

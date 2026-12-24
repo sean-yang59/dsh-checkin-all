@@ -481,6 +481,22 @@ base64( iv(12) || authTag(16) || ciphertext )   AES-256-GCM
 
 插件用 `node:crypto` 解密（不需要额外的原生模块）。
 
+**签到顺带抽奖**（「成长计划」活动 `growth_plan_2026`，2026-12-31 结束）：
+
+```
+GET  /api/dumate/activity/growth-plan/draw/status?source=pc   剩余次数 + 奖池 + 我的中奖记录
+POST /api/dumate/activity/growth-plan/draw                    抽一次（body 带 source:'pc' 和 x-bce-request-id）
+POST /api/dumate/activity/growth-plan/prize/claim             领实物奖（要填收货人，插件不代领）
+```
+
+- 次数是活动白给的（邀请好友 +2/人、成长计划任务各 +1），**不花积分**；没次数时接口回
+  `{"code":410112,"message":"抽奖次数不足"}`。
+- `request-id` 要同时给 body 的 `x-bce-request-id` 和请求头 `X-Bce-Request-Id`（照 App 写法）。
+- 顺序是先签到再抽：分数靠签到攒次数的场景反了会少抽。签到早签过、但次数后来才到账的，
+  在面板上手动点一次「搭子」也会补抽（已签分支照样查次数）。
+- 抽中的积分奖（`POINTS`）直接到账，计入当日积分；实物奖 / 会员卡只报名字，实物要去 App 里填收货信息。
+- 抽奖失败（风控、次数不足）只写在消息末尾，不影响签到结果；`DUMATE_DRAW=0` 可整段关掉。
+
 ### AStudio（星火）
 
 AStudio 的「签到」= **每日登录积分**：每天首次连上时自动到账，桌面端用「每日积分」弹窗提示。
@@ -908,6 +924,7 @@ ssh vps 'bash /opt/dsh-checkin-all/scripts/deploy-vps.sh /opt/dsh-checkin-all'
 | `MINIMAX_DATA_DIR` | MiniMax 数据根目录（默认 `~/.minimax`） |
 | `LINGXI_DATA_DIR` | 灵犀数据目录（默认 macOS 的 `~/Library/Application Support/WPS 灵犀`） |
 | `DUMATE_DATA_DIR` | DuMate 数据目录（默认 `~/Library/Application Support/qianfan-desktop-app`） |
+| `DUMATE_DRAW` | `0` = 关掉 DuMate 签到后的成长计划抽奖（默认开） |
 | `ASTUDIO_DATA_DIR` | AStudio 用户数据目录（默认 `~/.acode/acode/userdata`） |
 | `ASTUDIO_VERSION` | AStudio 版本号（默认自动读 App 的版本，读不到用 `3.5.5`） |
 | `DSH_CHECKIN_ALL_QODER_ENV` | 设为 `1` 后允许使用 [Qoder 的 PAT 环境变量](#qoder)，默认关闭 |
